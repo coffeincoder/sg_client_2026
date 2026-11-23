@@ -4,12 +4,22 @@
 # ЕДИНЫЙ УСТАНОВОЧНЫЙ СКРИПТ KSB_SG
 # ============================================
 
-# Замените эти значения на реальные имя пользователя и пароль
+# Пользователь, которому принадлежат файлы приложения.
 USERNAME="ksb"
-PASSWORD="123456"
 
-# Новые пути в каталоге /opt
-TARGET_DIR="/opt/KSB_SG"
+# Пароль не хранится в скрипте. sudo запросит его интерактивно и
+# временно сохранит разрешение только для текущего запуска.
+if ! sudo -v; then
+    echo "Ошибка: для установки нужны права sudo."
+    exit 1
+fi
+
+# Архив уже содержит верхнюю папку KSB_SG, поэтому распаковываем в /opt.
+TARGET_ROOT="/opt"
+TARGET_DIR="$TARGET_ROOT/KSB_SG"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PACKAGE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+UPDATE_SCRIPT="$SCRIPT_DIR/update_from_archive.sh"
 APP_PATH="$TARGET_DIR/bin/main"
 WORKING_DIR="$TARGET_DIR/bin"
 ICON_PATH="$TARGET_DIR/ksb.ico"
@@ -20,26 +30,45 @@ NOMACHINE_DEB="$REMOTE_SOFT_DIR/nomachine.deb"
 ASSISTANT_RPM="$REMOTE_SOFT_DIR/assistent.rpm"
 ASSISTANT_DEB="$REMOTE_SOFT_DIR/assistent.deb"
 
-# Укажите путь к ZIP-архиву
-ZIP_FILE="KSB_SG.zip"
+# Ищем архив рядом с распакованной папкой KSB_SG. При нестандартном
+# расположении можно передать полный путь через KSB_SG_ZIP_FILE.
+ZIP_FILE="${KSB_SG_ZIP_FILE:-}"
+if [ -z "$ZIP_FILE" ]; then
+    for candidate in "$PACKAGE_DIR/KSB_SG.zip" "$(dirname "$PACKAGE_DIR")/KSB_SG.zip"; do
+        if [ -f "$candidate" ]; then
+            ZIP_FILE="$candidate"
+            break
+        fi
+    done
+fi
+
+if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
+    echo "Ошибка: архив KSB_SG.zip не найден. Укажите KSB_SG_ZIP_FILE."
+    exit 1
+fi
+
+if [ ! -f "$UPDATE_SCRIPT" ]; then
+    echo "Ошибка: не найден скрипт обновления: $UPDATE_SCRIPT"
+    exit 1
+fi
 
 # Создание целевой директории в /opt с правами
-echo $PASSWORD | sudo -S mkdir -p "$TARGET_DIR"
-echo $PASSWORD | sudo -S chown -R $USERNAME:$USERNAME "$TARGET_DIR"
-echo $PASSWORD | sudo -S chmod -R 755 "$TARGET_DIR"
+sudo mkdir -p "$TARGET_DIR"
+sudo chown -R $USERNAME:$USERNAME "$TARGET_DIR"
+sudo chmod -R 755 "$TARGET_DIR"
 
-# Разархивирование ZIP-архива в целевую директорию
-unzip -o "$ZIP_FILE" -d "$TARGET_DIR"
+# Обновляем программу, но сохраняем данные конкретного оператора.
+sudo "$UPDATE_SCRIPT" "$ZIP_FILE" "$TARGET_ROOT"
 
 # Устанавливаем права на все файлы в каталоге (включая remote_soft)
-echo $PASSWORD | sudo -S chown -R $USERNAME:$USERNAME "$TARGET_DIR"
-echo $PASSWORD | sudo -S chmod -R 755 "$TARGET_DIR"
-echo $PASSWORD | sudo -S chmod +x "$APP_PATH" 2>/dev/null || true
+sudo chown -R $USERNAME:$USERNAME "$TARGET_DIR"
+sudo chmod -R 755 "$TARGET_DIR"
+sudo chmod +x "$APP_PATH" 2>/dev/null || true
 
 # Создаем папку remote_soft если её нет и устанавливаем права
 mkdir -p "$REMOTE_SOFT_DIR"
-echo $PASSWORD | sudo -S chown -R $USERNAME:$USERNAME "$REMOTE_SOFT_DIR"
-echo $PASSWORD | sudo -S chmod -R 755 "$REMOTE_SOFT_DIR"
+sudo chown -R $USERNAME:$USERNAME "$REMOTE_SOFT_DIR"
+sudo chmod -R 755 "$REMOTE_SOFT_DIR"
 
 # === УСТАНОВКА ДОПОЛНИТЕЛЬНОГО ПО ===
 
@@ -59,9 +88,9 @@ check_file() {
 # Установка NoMachine
 if check_file "$NOMACHINE_DEB"; then
     echo "Установка NoMachine..."
-    echo $PASSWORD | sudo -S dpkg -i "$NOMACHINE_DEB" || {
+    sudo dpkg -i "$NOMACHINE_DEB" || {
         echo "Установка зависимостей для NoMachine..."
-        echo $PASSWORD | sudo -S apt-get install -f -y
+        sudo apt-get install -f -y
     }
     echo "✅ NoMachine установлен"
 else
@@ -71,20 +100,20 @@ fi
 # Установка Ассистент (проверяем оба формата)
 if check_file "$ASSISTANT_DEB"; then
     echo "Установка Ассистент (DEB)..."
-    echo $PASSWORD | sudo -S dpkg -i "$ASSISTANT_DEB" || {
+    sudo dpkg -i "$ASSISTANT_DEB" || {
         echo "Установка зависимостей для Ассистент..."
-        echo $PASSWORD | sudo -S apt-get install -f -y
+        sudo apt-get install -f -y
     }
     echo "✅ Ассистент установлен"
 elif check_file "$ASSISTANT_RPM"; then
     echo "Установка Ассистент (RPM)..."
     if command -v alien &> /dev/null; then
         echo "Конвертация RPM в DEB..."
-        echo $PASSWORD | sudo -S alien -k "$ASSISTANT_RPM"
+        sudo alien -k "$ASSISTANT_RPM"
         CONVERTED_DEB=$(find . -name "*.deb" -type f | head -1)
         if [ -n "$CONVERTED_DEB" ]; then
-            echo $PASSWORD | sudo -S dpkg -i "$CONVERTED_DEB" || {
-                echo $PASSWORD | sudo -S apt-get install -f -y
+            sudo dpkg -i "$CONVERTED_DEB" || {
+                sudo apt-get install -f -y
             }
             echo "✅ Ассистент установлен через конвертацию"
         else
@@ -92,12 +121,12 @@ elif check_file "$ASSISTANT_RPM"; then
         fi
     else
         echo "Установка alien для конвертации RPM..."
-        echo $PASSWORD | sudo -S apt-get install -y alien
-        echo $PASSWORD | sudo -S alien -k "$ASSISTANT_RPM"
+        sudo apt-get install -y alien
+        sudo alien -k "$ASSISTANT_RPM"
         CONVERTED_DEB=$(find . -name "*.deb" -type f | head -1)
         if [ -n "$CONVERTED_DEB" ]; then
-            echo $PASSWORD | sudo -S dpkg -i "$CONVERTED_DEB" || {
-                echo $PASSWORD | sudo -S apt-get install -f -y
+            sudo dpkg -i "$CONVERTED_DEB" || {
+                sudo apt-get install -f -y
             }
             echo "✅ Ассистент установлен через конвертацию"
         else
@@ -151,7 +180,7 @@ log_file = /var/log/auto_reboot.log
 auto_reload_config = yes
 EOF
 
-echo $PASSWORD | sudo -S chown $USERNAME:$USERNAME $CONFIG_INI
+sudo chown $USERNAME:$USERNAME $CONFIG_INI
 
 # === СОЗДАНИЕ СКРИПТА АВТОМАТИЧЕСКОЙ ПЕРЕЗАГРУЗКИ С ОТСЛЕЖИВАНИЕМ ИЗМЕНЕНИЙ ===
 
@@ -373,14 +402,14 @@ main
 EOF
 
 chmod +x $REBOOT_SCRIPT
-echo $PASSWORD | sudo -S chown $USERNAME:$USERNAME $REBOOT_SCRIPT
+sudo chown $USERNAME:$USERNAME $REBOOT_SCRIPT
 
 # === СОЗДАНИЕ SYSTEMD СЛУЖБЫ ===
 
 REBOOT_SERVICE="auto_reboot.service"
 REBOOT_SERVICE_PATH="/etc/systemd/system/$REBOOT_SERVICE"
 
-echo $PASSWORD | sudo -S bash -c "cat > $REBOOT_SERVICE_PATH" <<EOL
+sudo bash -c "cat > $REBOOT_SERVICE_PATH" <<EOL
 [Unit]
 Description=Automatic System Reboot Service
 After=network.target
@@ -399,9 +428,9 @@ WantedBy=multi-user.target
 EOL
 
 # Включаем и запускаем службу
-echo $PASSWORD | sudo -S systemctl daemon-reload
-echo $PASSWORD | sudo -S systemctl enable $REBOOT_SERVICE
-echo $PASSWORD | sudo -S systemctl start $REBOOT_SERVICE
+sudo systemctl daemon-reload
+sudo systemctl enable $REBOOT_SERVICE
+sudo systemctl start $REBOOT_SERVICE
 
 # === СОЗДАНИЕ СКРИПТА УПРАВЛЕНИЯ ===
 
@@ -651,7 +680,7 @@ show_menu
 EOF
 
 chmod +x $CONTROL_SCRIPT
-echo $PASSWORD | sudo -S chown $USERNAME:$USERNAME $CONTROL_SCRIPT
+sudo chown $USERNAME:$USERNAME $CONTROL_SCRIPT
 
 # === СОЗДАНИЕ СКРИПТА ПЕРЕУСТАНОВКИ ===
 
@@ -660,7 +689,6 @@ cat > $REINSTALL_SOFTWARE_SCRIPT << 'EOF'
 #!/bin/bash
 
 USERNAME="ksb"
-PASSWORD="123456"
 REMOTE_SOFT_DIR="/opt/KSB_SG/remote_soft"
 NOMACHINE_DEB="$REMOTE_SOFT_DIR/nomachine.deb"
 ASSISTANT_RPM="$REMOTE_SOFT_DIR/assistent.rpm"
@@ -721,26 +749,26 @@ read -p "Нажмите Enter для закрытия..."
 EOF
 
 chmod +x $REINSTALL_SOFTWARE_SCRIPT
-echo $PASSWORD | sudo -S chown $USERNAME:$USERNAME $REINSTALL_SOFTWARE_SCRIPT
+sudo chown $USERNAME:$USERNAME $REINSTALL_SOFTWARE_SCRIPT
 
 # === ОТКЛЮЧЕНИЕ АВТОМАТИЧЕСКИХ ОБНОВЛЕНИЙ ===
 
 echo "=== ОТКЛЮЧЕНИЕ АВТООБНОВЛЕНИЙ ==="
 
 # Останавливаем и отключаем автоматические службы обновлений
-echo $PASSWORD | sudo -S systemctl stop unattended-upgrades 2>/dev/null || true
-echo $PASSWORD | sudo -S systemctl disable unattended-upgrades 2>/dev/null || true
-echo $PASSWORD | sudo -S systemctl stop apt-daily.timer 2>/dev/null || true
-echo $PASSWORD | sudo -S systemctl disable apt-daily.timer 2>/dev/null || true
-echo $PASSWORD | sudo -S systemctl stop apt-daily-upgrade.timer 2>/dev/null || true
-echo $PASSWORD | sudo -S systemctl disable apt-daily-upgrade.timer 2>/dev/null || true
-echo $PASSWORD | sudo -S systemctl stop apt-daily.service 2>/dev/null || true
-echo $PASSWORD | sudo -S systemctl disable apt-daily.service 2>/dev/null || true
-echo $PASSWORD | sudo -S systemctl stop apt-daily-upgrade.service 2>/dev/null || true
-echo $PASSWORD | sudo -S systemctl disable apt-daily-upgrade.service 2>/dev/null || true
+sudo systemctl stop unattended-upgrades 2>/dev/null || true
+sudo systemctl disable unattended-upgrades 2>/dev/null || true
+sudo systemctl stop apt-daily.timer 2>/dev/null || true
+sudo systemctl disable apt-daily.timer 2>/dev/null || true
+sudo systemctl stop apt-daily-upgrade.timer 2>/dev/null || true
+sudo systemctl disable apt-daily-upgrade.timer 2>/dev/null || true
+sudo systemctl stop apt-daily.service 2>/dev/null || true
+sudo systemctl disable apt-daily.service 2>/dev/null || true
+sudo systemctl stop apt-daily-upgrade.service 2>/dev/null || true
+sudo systemctl disable apt-daily-upgrade.service 2>/dev/null || true
 
 # Отключаем автоматические проверки обновлений через apt
-echo $PASSWORD | sudo -S bash -c 'cat > /etc/apt/apt.conf.d/99disable-auto-updates' << 'EOF'
+sudo bash -c 'cat > /etc/apt/apt.conf.d/99disable-auto-updates' << 'EOF'
 APT::Periodic::Update-Package-Lists "0";
 APT::Periodic::Download-Upgradeable-Packages "0";
 APT::Periodic::AutocleanInterval "0";
@@ -748,7 +776,7 @@ APT::Periodic::Unattended-Upgrade "0";
 APT::Periodic::Enable "0";
 EOF
 
-echo $PASSWORD | sudo -S bash -c 'cat > /etc/apt/apt.conf.d/20auto-upgrades' << 'EOF'
+sudo bash -c 'cat > /etc/apt/apt.conf.d/20auto-upgrades' << 'EOF'
 APT::Periodic::Update-Package-Lists "0";
 APT::Periodic::Download-Upgradeable-Packages "0";
 APT::Periodic::AutocleanInterval "0";
@@ -761,13 +789,13 @@ gsettings set org.gnome.software allow-updates false
 gsettings set com.ubuntu.update-notifier no-show-notifications true
 
 # Удаляем пакеты уведомлений
-echo $PASSWORD | sudo -S apt-get remove update-notifier update-manager -y 2>/dev/null || true
-echo $PASSWORD | sudo -S apt-get purge update-notifier update-manager -y 2>/dev/null || true
-echo $PASSWORD | sudo -S apt-mark hold update-notifier update-manager ubuntu-release-upgrader-core 2>/dev/null || true
+sudo apt-get remove update-notifier update-manager -y 2>/dev/null || true
+sudo apt-get purge update-notifier update-manager -y 2>/dev/null || true
+sudo apt-mark hold update-notifier update-manager ubuntu-release-upgrader-core 2>/dev/null || true
 
 # Отключаем snap обновления
 if command -v snap &> /dev/null; then
-    echo $PASSWORD | sudo -S snap set system refresh.hold="2030-01-01T00:00:00Z"
+    sudo snap set system refresh.hold="2030-01-01T00:00:00Z"
 fi
 
 # Удаляем cron задачи
@@ -795,8 +823,8 @@ Terminal=false
 X-GNOME-Autostart-enabled=true" > ~/.config/autostart/myapp.desktop
 
 # Установка необходимых пакетов
-echo $PASSWORD | sudo -S apt-get update
-echo $PASSWORD | sudo -S apt-get install -y anki rhvoice rhvoice-english rhvoice-russian lame xsltproc ffmpeg nmap mplayer portaudio19-dev x11-xserver-utils lm-sensors acpi
+sudo apt-get update
+sudo apt-get install -y anki rhvoice rhvoice-english rhvoice-russian lame xsltproc ffmpeg nmap mplayer portaudio19-dev x11-xserver-utils lm-sensors acpi
 
 # Создаем ярлык на рабочем столе для приложения
 echo "[Desktop Entry]
@@ -807,9 +835,9 @@ Name=ksb
 Icon=$ICON_PATH
 Terminal=false" > /tmp/myapp.desktop
 
-echo $PASSWORD | sudo -S mv /tmp/myapp.desktop /home/ksb/Desktop/
-echo $PASSWORD | sudo -S chown $USERNAME:$USERNAME /home/ksb/Desktop/myapp.desktop
-echo $PASSWORD | sudo -S chmod +x /home/ksb/Desktop/myapp.desktop
+sudo mv /tmp/myapp.desktop /home/ksb/Desktop/
+sudo chown $USERNAME:$USERNAME /home/ksb/Desktop/myapp.desktop
+sudo chmod +x /home/ksb/Desktop/myapp.desktop
 
 # === ОТКЛЮЧЕНИЕ ЭНЕРГОСБЕРЕЖЕНИЯ ===
 
@@ -833,17 +861,17 @@ xset s off
 
 echo "=== НАСТРОЙКА ЗАКРЫТИЯ КРЫШКИ ==="
 
-echo $PASSWORD | sudo -S cp /etc/systemd/logind.conf /etc/systemd/logind.conf.backup
-echo $PASSWORD | sudo -S sed -i 's/^#HandleLidSwitch=.*/HandleLidSwitch=ignore/' /etc/systemd/logind.conf
-echo $PASSWORD | sudo -S sed -i 's/^#HandleLidSwitchExternalPower=.*/HandleLidSwitchExternalPower=ignore/' /etc/systemd/logind.conf
-echo $PASSWORD | sudo -S sed -i 's/^#HandleLidSwitchDocked=.*/HandleLidSwitchDocked=ignore/' /etc/systemd/logind.conf
-echo $PASSWORD | sudo -S systemctl restart systemd-logind
+sudo cp /etc/systemd/logind.conf /etc/systemd/logind.conf.backup
+sudo sed -i 's/^#HandleLidSwitch=.*/HandleLidSwitch=ignore/' /etc/systemd/logind.conf
+sudo sed -i 's/^#HandleLidSwitchExternalPower=.*/HandleLidSwitchExternalPower=ignore/' /etc/systemd/logind.conf
+sudo sed -i 's/^#HandleLidSwitchDocked=.*/HandleLidSwitchDocked=ignore/' /etc/systemd/logind.conf
+sudo systemctl restart systemd-logind
 
 # === НАСТРОЙКА РАСКЛАДКИ КЛАВИАТУРЫ ===
 
 echo "=== НАСТРОЙКА КЛАВИАТУРЫ ==="
 
-echo $PASSWORD | sudo -S apt-get install -y language-pack-ru
+sudo apt-get install -y language-pack-ru
 gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'us'), ('xkb', 'ru')]"
 gsettings set org.gnome.desktop.wm.keybindings switch-input-source "['<Alt>Shift_L', '<Alt>Shift_R']"
 gsettings set org.gnome.desktop.wm.keybindings switch-input-source-backward "['<Shift>Alt_L', '<Shift>Alt_R']"
@@ -889,7 +917,7 @@ chmod +x "$SCRIPT_PATH"
 SERVICE_NAME="laptop_monitor.service"
 SERVICE_PATH="/etc/systemd/system/$SERVICE_NAME"
 
-echo $PASSWORD | sudo -S bash -c "cat > $SERVICE_PATH" <<EOL
+sudo bash -c "cat > $SERVICE_PATH" <<EOL
 [Unit]
 Description=Laptop Monitor Service
 After=network.target
@@ -903,7 +931,7 @@ User=$USERNAME
 WantedBy=multi-user.target
 EOL
 
-echo $PASSWORD | sudo -S systemctl daemon-reload
+sudo systemctl daemon-reload
 
 # === СОЗДАНИЕ ЯРЛЫКОВ НА РАБОЧЕМ СТОЛЕ ===
 
@@ -920,7 +948,7 @@ Terminal=false
 Categories=System;" > /home/ksb/Desktop/reboot-control.desktop
 
 chmod +x /home/ksb/Desktop/reboot-control.desktop
-echo $PASSWORD | sudo -S chown $USERNAME:$USERNAME /home/ksb/Desktop/reboot-control.desktop
+sudo chown $USERNAME:$USERNAME /home/ksb/Desktop/reboot-control.desktop
 
 # Ярлык для проверки статуса обновлений
 STATUS_SCRIPT="/home/ksb/check_update_status.sh"
@@ -951,7 +979,7 @@ Terminal=false
 Categories=System;" > /home/ksb/Desktop/update-status.desktop
 
 chmod +x /home/ksb/Desktop/update-status.desktop
-echo $PASSWORD | sudo -S chown $USERNAME:$USERNAME /home/ksb/Desktop/update-status.desktop
+sudo chown $USERNAME:$USERNAME /home/ksb/Desktop/update-status.desktop
 
 # Ярлык для переустановки дополнительного ПО
 echo "[Desktop Entry]
@@ -964,7 +992,7 @@ Terminal=false
 Categories=System;" > /home/ksb/Desktop/reinstall-software.desktop
 
 chmod +x /home/ksb/Desktop/reinstall-software.desktop
-echo $PASSWORD | sudo -S chown $USERNAME:$USERNAME /home/ksb/Desktop/reinstall-software.desktop
+sudo chown $USERNAME:$USERNAME /home/ksb/Desktop/reinstall-software.desktop
 
 # === ФИНАЛЬНОЕ СООБЩЕНИЕ ===
 
