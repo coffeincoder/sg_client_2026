@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 
 import aiohttp
@@ -16,7 +15,7 @@ class YandexThread(QThread):
         self.file_path = file_path
         self.file_name = file_name
         self.TEXT = TEXT
-        self.TOKEN = TOKEN
+        self.TOKEN = TOKEN              # теперь сюда передаётся API-ключ (AQVN...)
         self.FOLDER_ID = folder_id
         self.VOICE = VOICE
         self.EMOTION = EMOTION
@@ -45,8 +44,7 @@ class YandexThread(QThread):
 
         try:
             url = "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize"
-            headers = {"Authorization": f"Bearer {await self.get_iam(self.TOKEN)}"}
-            # headers = {"Authorization": f"Bearer {await self.get_iam('123123')}"}
+            headers = {"Authorization": f"Api-Key {self.TOKEN}"}
 
             async with aiohttp.ClientSession() as session:
                 async with session.post(url, data=params, headers=headers) as response:
@@ -59,7 +57,7 @@ class YandexThread(QThread):
                         self.yandex_things_status.emit("response", self.create_file_item_params)
                     else:
                         logger.info(f"YA Response text: {await response.text()}")
-                        raise Exception
+                        raise Exception(f"TTS failed with status {response.status}")
 
         except Exception as e:
             self.create_file_item_params["success"] = 0
@@ -70,15 +68,3 @@ class YandexThread(QThread):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         loop.run_until_complete(self.get_text_to_speech_file())
-
-    @staticmethod
-    async def get_iam(token):
-        url = "https://iam.api.cloud.yandex.net/iam/v1/tokens"
-        data = {"yandexPassportOauthToken": token}
-        headers = {"Content-Type": "application/json"}
-
-        async with aiohttp.ClientSession() as session:
-            async with session.post(url, data=json.dumps(data), headers=headers) as response:
-                iam_token = (await response.json()).get("iamToken")
-                logger.info(iam_token)
-                return iam_token
