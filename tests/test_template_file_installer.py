@@ -108,6 +108,23 @@ class TestTemplateFileInstaller(unittest.TestCase):
         self.assertEqual(self.target_metadata_path.read_text(encoding="utf-8"), metadata_before)
         self.assertFalse(self.target_mp3_dir.exists())
 
+    def test_bundled_template_set_has_five_described_audio_files(self):
+        """Удаление MP3 или рассинхронизация JSON с ресурсами должна сломать тест."""
+        project_root = Path(__file__).resolve().parents[1]
+        template_root = project_root / "res" / "templates"
+        metadata_path = template_root / "json" / "data_scenaries.json"
+        self.assertTrue(metadata_path.is_file(), "в поставке нужен JSON шаблонных файлов")
+
+        entries = json.loads(metadata_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(len(entries), 5)
+        for entry in entries:
+            filename = entry["filename"]
+            self.assertTrue(
+                (template_root / "yandex" / "mp3" / filename).is_file(),
+                f"для шаблона {filename} отсутствует MP3",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
