@@ -6,6 +6,7 @@ sep = os.sep
 img_files = f'res{sep}IMAGES'
 ogg_files = f'res{sep}yandex{sep}ogg'
 mp3_files = f'res{sep}yandex{sep}mp3'  # os.path.join(current_dir, r'yandex\mp3')
+templates_dir = f'res{sep}templates'
 zones_json = f'res{sep}json{sep}zones.json'  # os.path.join(current_dir, r'yandex\mp3')
 data_scenaries_json = f'res{sep}json{sep}data_scenaries.json'  # os.path.join(current_dir, r'yandex\mp3')
 scenario=f'res{sep}json{sep}scenario.json'

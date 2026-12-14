@@ -48,7 +48,6 @@ from src.data.SingleInstance import SingleInstance
 from src.network.ConnectionThread import ConnectionThread
 from src.data.OrangeStatus import OrangeStatus
 from src.network.StatusSender import StatusSender
-from src.network.UploadStaticFiles import UploadStaticFiles
 from src.operation_with_scenaries.Scheduler import Scheduler, FileChangeHandler
 from src.ui.custom.WaveFormViewer import VolumeVisualiser
 from src.ui.fragments.ZoneLayoutManager import ZoneLayoutManager
@@ -66,6 +65,7 @@ from src.network.OrangeWorkerTCP import OrangeWorkerTCP
 from src.utils.Recognizer import Recognizer
 from src.ui.fragments.RenameDialog import Rename_Dialog
 from src.operations_with_files.FileItemRepository import *
+from src.operations_with_files.TemplateFileInstaller import TemplateFileInstallerError
 from src.ui.fragments.SettingsDialog import SettingsDialog
 from src.ui.style_sheets import *
 from src.ui.fragments.UI_AddZoneWindow import UI_AddZoneWindow
@@ -211,19 +211,32 @@ class  MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.observer.schedule(self.event_handler, paths.shedule_data_scenaries, recursive=False)
         self.observer.start()
 
-        print(self.file_list_widget.rowCount())
-        if self.file_list_widget.rowCount() == 0:
+        self._offer_local_templates_if_empty()
 
-            reply = QMessageBox.question(self, 'У вас нет ни одного  записанного файлла', 'загрузить шаблоны файлов из репозитория КСБ?', QMessageBox.Yes | QMessageBox.No)
-            if reply == QMessageBox.Yes:
+    def _offer_local_templates_if_empty(self):
+        if self.file_list_widget.rowCount() != 0:
+            return
 
-                # Испускание сигнала с новым значением переменной
+        reply = QMessageBox.question(
+            self,
+            'В списке нет записанных файлов',
+            'Загрузить шаблонные файлы КСБ?',
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
 
-                uploader = UploadStaticFiles()
-                data_list = uploader.get_data_as_list()
-                for data in data_list:
-                    self.yandex_things(data)
-                print(data_list)
+        try:
+            installed = self.vm.files.install_local_templates()
+        except TemplateFileInstallerError as error:
+            QMessageBox.information(self, 'Не удалось загрузить шаблоны', str(error))
+            return
+
+        QMessageBox.information(
+            self,
+            'Шаблоны загружены',
+            f'Загружено шаблонных файлов: {len(installed)}',
+        )
 
     def closeEvent(self, event):
         if self.lock_manager:

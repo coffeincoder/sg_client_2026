@@ -2,6 +2,15 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from PyQt5.QtWidgets import QMessageBox
+
+import paths
+from src.data.FileModel import FileItem
+from src.operations_with_files.TemplateFileInstaller import TemplateFileInstallerError
+from src.ui.root.MainWindow import MainWindow
+from src.viewmodel.files_viewmodel import FilesViewModel
 
 try:
     from src.operations_with_files.TemplateFileInstaller import (
@@ -124,6 +133,151 @@ class TestTemplateFileInstaller(unittest.TestCase):
                 (template_root / "yandex" / "mp3" / filename).is_file(),
                 f"для шаблона {filename} отсутствует MP3",
             )
+
+    def test_files_viewmodel_installs_templates_and_refreshes_file_cards(self):
+        """Удаление перечитывания репозитория или обновления списка должно сломать тест."""
+
+        class _ProgressIndicator:
+            def stopIndicate(self):
+                pass
+
+        class _FileListWidget:
+            def __init__(self):
+                self.updated_with = None
+
+            def update_file_list(self, file_list, grid_size):
+                self.updated_with = (file_list, grid_size)
+
+        class _FilesRepository:
+            def __init__(self, metadata_path):
+                self.metadata_path = metadata_path
+                self.file_list = []
+                self.get_calls = 0
+
+            def get(self):
+                self.get_calls += 1
+                entries = json.loads(self.metadata_path.read_text(encoding="utf-8"))
+                self.file_list = [FileItem.from_json(entry) for entry in entries]
+                return self.file_list
+
+        class _View:
+            def __init__(self, repository):
+                self.files_repo = repository
+                self.FILE_LIST = []
+                self.grid_size = 80
+                self.progress_indicator = _ProgressIndicator()
+                self.file_list_widget = _FileListWidget()
+
+        repository = _FilesRepository(self.target_metadata_path)
+        view = _View(repository)
+        view_model = FilesViewModel(view)
+        self.assertTrue(
+            hasattr(view_model, "install_local_templates"),
+            "FilesViewModel должен уметь загрузить локальные шаблоны",
+        )
+
+        with (
+            patch.object(paths, "templates_dir", str(self.template_root), create=True),
+            patch.object(paths, "mp3_files", str(self.target_mp3_dir)),
+            patch.object(paths, "data_scenaries_json", str(self.target_metadata_path)),
+        ):
+            installed = view_model.install_local_templates()
+
+        self.assertEqual([file_item.filename for file_item in installed], ["first.mp3", "second.mp3"])
+        self.assertEqual(repository.get_calls, 1)
+        self.assertEqual([file_item.filename for file_item in view.FILE_LIST], ["first.mp3", "second.mp3"])
+        self.assertEqual(view.file_list_widget.updated_with[1], 80)
+
+    def test_empty_startup_confirmation_loads_local_templates(self):
+        """Возврат к сетевой загрузке или пропуск обновления должен сломать тест."""
+
+        class _FileListWidget:
+            def rowCount(self):
+                return 0
+
+        class _Files:
+            def __init__(self):
+                self.calls = 0
+
+            def install_local_templates(self):
+                self.calls += 1
+                return [FileItem.from_json(self_entry) for self_entry in self.entries]
+
+            entries = [_template_entry("first.mp3"), _template_entry("second.mp3")]
+
+        class _Window:
+            def __init__(self):
+                self.file_list_widget = _FileListWidget()
+                self.vm = type("VM", (), {"files": _Files()})()
+
+        window = _Window()
+        self.assertTrue(
+            hasattr(MainWindow, "_offer_local_templates_if_empty"),
+            "стартовое окно должно предлагать локальные шаблоны",
+        )
+
+        with (
+            patch("src.ui.root.MainWindow.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("src.ui.root.MainWindow.QMessageBox.information") as information,
+        ):
+            MainWindow._offer_local_templates_if_empty(window)
+
+        self.assertEqual(window.vm.files.calls, 1)
+        self.assertIn("2", information.call_args.args[2])
+
+    def test_empty_startup_decline_does_not_load_templates(self):
+        class _FileListWidget:
+            def rowCount(self):
+                return 0
+
+        class _Files:
+            def __init__(self):
+                self.calls = 0
+
+            def install_local_templates(self):
+                self.calls += 1
+                return []
+
+        class _Window:
+            def __init__(self):
+                self.file_list_widget = _FileListWidget()
+                self.vm = type("VM", (), {"files": _Files()})()
+
+        window = _Window()
+        self.assertTrue(
+            hasattr(MainWindow, "_offer_local_templates_if_empty"),
+            "стартовое окно должно предлагать локальные шаблоны",
+        )
+        with patch("src.ui.root.MainWindow.QMessageBox.question", return_value=QMessageBox.No):
+            MainWindow._offer_local_templates_if_empty(window)
+
+        self.assertEqual(window.vm.files.calls, 0)
+
+    def test_empty_startup_shows_error_when_template_set_is_invalid(self):
+        class _FileListWidget:
+            def rowCount(self):
+                return 0
+
+        class _Files:
+            def install_local_templates(self):
+                raise TemplateFileInstallerError("Нет одного MP3")
+
+        class _Window:
+            def __init__(self):
+                self.file_list_widget = _FileListWidget()
+                self.vm = type("VM", (), {"files": _Files()})()
+
+        self.assertTrue(
+            hasattr(MainWindow, "_offer_local_templates_if_empty"),
+            "стартовое окно должно обрабатывать ошибку локального набора",
+        )
+        with (
+            patch("src.ui.root.MainWindow.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("src.ui.root.MainWindow.QMessageBox.information") as information,
+        ):
+            MainWindow._offer_local_templates_if_empty(_Window())
+
+        self.assertIn("Нет одного MP3", information.call_args.args[2])
 
 
 if __name__ == "__main__":
