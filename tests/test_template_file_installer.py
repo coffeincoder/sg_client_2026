@@ -8,7 +8,6 @@ from PyQt5.QtWidgets import QMessageBox
 
 import paths
 from src.data.FileModel import FileItem
-from src.operations_with_files.TemplateFileInstaller import TemplateFileInstallerError
 from src.ui.root.MainWindow import MainWindow
 from src.viewmodel.files_viewmodel import FilesViewModel
 
@@ -60,6 +59,15 @@ class TestTemplateFileInstaller(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def _assert_controlled_install_error(self, installer):
+        try:
+            installer.install_missing()
+        except TemplateFileInstallerError:
+            return
+        except Exception as error:
+            self.fail(f"ожидалась понятная ошибка загрузчика, а получено {type(error).__name__}: {error}")
+        self.fail("повреждённый набор не был отклонён")
+
     def test_install_missing_copies_audio_and_metadata_to_empty_operator_data(self):
         """Удаление копирования MP3 или JSON-записей должно сломать этот тест."""
         self.assertIsNotNone(TemplateFileInstaller, "нужен локальный загрузчик шаблонов")
@@ -67,6 +75,7 @@ class TestTemplateFileInstaller(unittest.TestCase):
             self.template_root,
             self.target_mp3_dir,
             self.target_metadata_path,
+            expected_filenames=frozenset({"first.mp3", "second.mp3"}),
         )
 
         installed = installer.install_missing()
@@ -109,10 +118,95 @@ class TestTemplateFileInstaller(unittest.TestCase):
             self.template_root,
             self.target_mp3_dir,
             self.target_metadata_path,
+            expected_filenames=frozenset({"first.mp3", "second.mp3"}),
         )
 
         with self.assertRaises(TemplateFileInstallerError):
             installer.install_missing()
+
+        self.assertEqual(self.target_metadata_path.read_text(encoding="utf-8"), metadata_before)
+        self.assertFalse(self.target_mp3_dir.exists())
+
+    def test_install_missing_rejects_template_set_with_unexpected_filename(self):
+        """Пять файлов с неверным составом не должны считаться шаблонным набором КСБ."""
+        unexpected_name = "unexpected.mp3"
+        original_name = self.entries[-1]["filename"]
+        (self.template_mp3_dir / original_name).rename(self.template_mp3_dir / unexpected_name)
+        self.entries[-1]["filename"] = unexpected_name
+        (self.template_root / "json" / "data_scenaries.json").write_text(
+            json.dumps(self.entries, ensure_ascii=False), encoding="utf-8"
+        )
+
+        installer = TemplateFileInstaller(
+            self.template_root,
+            self.target_mp3_dir,
+            self.target_metadata_path,
+            expected_filenames=frozenset({"first.mp3", "second.mp3"}),
+        )
+
+        self._assert_controlled_install_error(installer)
+        self.assertEqual(self.target_metadata_path.read_text(encoding="utf-8"), "[]")
+        self.assertFalse(self.target_mp3_dir.exists())
+
+    def test_install_missing_rejects_invalid_metadata_entry_with_controlled_error(self):
+        """Повреждённый JSON не должен обрушить окно необработанным исключением."""
+        self.target_metadata_path.write_text(json.dumps(["not-an-object"]), encoding="utf-8")
+        installer = TemplateFileInstaller(
+            self.template_root,
+            self.target_mp3_dir,
+            self.target_metadata_path,
+        )
+
+        self._assert_controlled_install_error(installer)
+        self.assertEqual(
+            self.target_metadata_path.read_text(encoding="utf-8"),
+            json.dumps(["not-an-object"]),
+        )
+
+    def test_install_missing_rejects_template_entry_without_filename(self):
+        """Запись без имени MP3 должна давать понятную ошибку до любых копирований."""
+        self.entries[0]["filename"] = None
+        (self.template_root / "json" / "data_scenaries.json").write_text(
+            json.dumps(self.entries, ensure_ascii=False), encoding="utf-8"
+        )
+        installer = TemplateFileInstaller(
+            self.template_root,
+            self.target_mp3_dir,
+            self.target_metadata_path,
+        )
+
+        self._assert_controlled_install_error(installer)
+        self.assertEqual(self.target_metadata_path.read_text(encoding="utf-8"), "[]")
+        self.assertFalse(self.target_mp3_dir.exists())
+
+    def test_install_missing_rejects_duplicate_template_filenames(self):
+        """Повторное имя MP3 не должно создать дублирующиеся метаданные."""
+        self.entries.append(_template_entry("first.mp3"))
+        (self.template_root / "json" / "data_scenaries.json").write_text(
+            json.dumps(self.entries, ensure_ascii=False), encoding="utf-8"
+        )
+        installer = TemplateFileInstaller(
+            self.template_root,
+            self.target_mp3_dir,
+            self.target_metadata_path,
+            expected_filenames=frozenset({"first.mp3", "second.mp3"}),
+        )
+
+        self._assert_controlled_install_error(installer)
+        self.assertEqual(self.target_metadata_path.read_text(encoding="utf-8"), "[]")
+        self.assertFalse(self.target_mp3_dir.exists())
+
+    def test_install_missing_keeps_metadata_when_atomic_replace_fails(self):
+        """Сбой замены JSON не должен повредить старые метаданные оператора."""
+        metadata_before = self.target_metadata_path.read_text(encoding="utf-8")
+        installer = TemplateFileInstaller(
+            self.template_root,
+            self.target_mp3_dir,
+            self.target_metadata_path,
+        )
+
+        with patch.object(Path, "replace", side_effect=OSError("disk error")):
+            self._assert_controlled_install_error(installer)
 
         self.assertEqual(self.target_metadata_path.read_text(encoding="utf-8"), metadata_before)
         self.assertFalse(self.target_mp3_dir.exists())
@@ -180,6 +274,7 @@ class TestTemplateFileInstaller(unittest.TestCase):
             patch.object(paths, "templates_dir", str(self.template_root), create=True),
             patch.object(paths, "mp3_files", str(self.target_mp3_dir)),
             patch.object(paths, "data_scenaries_json", str(self.target_metadata_path)),
+            patch("src.viewmodel.files_viewmodel.DEFAULT_TEMPLATE_FILENAMES", frozenset({"first.mp3", "second.mp3"})),
         ):
             installed = view_model.install_local_templates()
 

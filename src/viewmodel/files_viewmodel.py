@@ -22,7 +22,10 @@ import paths
 from paths import mp3_files
 from src.data.FileModel import FileItem
 from src.operations_with_files.FileItemRepository import get_creation_date
-from src.operations_with_files.TemplateFileInstaller import TemplateFileInstaller
+from src.operations_with_files.TemplateFileInstaller import (
+    DEFAULT_TEMPLATE_FILENAMES,
+    TemplateFileInstaller,
+)
 from src.ui.fragments.AddDescriptionDialog import AddDescriptionDialog
 from src.ui.fragments.RenameDialog import Rename_Dialog
 from src.utils.logger_config import setup_logger
@@ -72,6 +75,7 @@ class FilesViewModel(QObject):
             paths.templates_dir,
             paths.mp3_files,
             paths.data_scenaries_json,
+            expected_filenames=DEFAULT_TEMPLATE_FILENAMES,
         )
         installed = installer.install_missing()
         self.view.FILE_LIST = self.view.files_repo.get()
