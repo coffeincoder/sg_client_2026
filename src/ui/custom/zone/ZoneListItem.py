@@ -16,6 +16,7 @@ from PyQt5.QtGui import QFont
 
 from src.ui.style_sheets import list_widget_header_style, zone_list_item_style, blue_color_btn, zone_item_btn, _get_theme
 from src.ui.theme import tokens_for
+from src.ui.custom.zone.channel_label import channel_label
 
 logger = logging.getLogger(__name__)
 
@@ -115,8 +116,7 @@ class ZoneListItem(QWidget):
         for n in range(1, 9):
             if not getattr(self.zone, f"subzone{n}_present"):
                 continue
-            name = getattr(self.zone, f"subzone{n}_name") or f"Канал {n}"
-            chk = QCheckBox(name)
+            chk = QCheckBox(channel_label(self.zone, n))
             chk.setStyleSheet(self._CHANNEL_CHECK_STYLE)
             chk.setChecked(getattr(self.zone, f"subzone{n}"))
             chk.stateChanged.connect(functools.partial(self._on_channel_toggled, n))

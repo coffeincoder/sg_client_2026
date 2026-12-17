@@ -37,6 +37,14 @@ class TestZoneListItemPresentChannelCheckboxes(unittest.TestCase):
         for n in (2, 3, 4, 6, 7, 8):
             self.assertNotIn(n, item.channel_checks)
 
+    def test_channel_labels_expand_only_matching_numbers(self):
+        zone = Orange(subzone1_present=True, subzone1_name="1",
+                      subzone2_present=True, subzone2_name="2",
+                      subzone3_present=True, subzone3_name="101")
+        item = ZoneListItem(zone)
+        self.assertEqual([item.channel_checks[n].text() for n in (1, 2, 3)],
+                         ["Канал 1", "Канал 2", "101"])
+
     def test_toggle_checkbox_updates_zone_channel(self):
         zone = self._make_zone()
         item = ZoneListItem(zone)

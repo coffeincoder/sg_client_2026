@@ -54,6 +54,17 @@ class TestScenarioLinesUI(unittest.TestCase):
         self.assertEqual([cb.accessibleName() for cb in fields], ["Холл", "Канал 7"])
         self.assertEqual([cb.property("lineNumber") for cb in fields], [2, 7])
 
+    def test_legacy_numbers_use_the_same_labels_as_unnamed_channels(self):
+        zone = Orange(subzone1_name="1", subzone2_name="2",
+                      **{f"subzone{n}_present": True for n in range(1, 9)})
+        fields = self.show_zones(zone)
+        expected = [f"Канал {n}" for n in range(1, 9)]
+        self.assertEqual([cb.accessibleName() for cb in fields], expected)
+        labels = [label.text() for label in self.scroll.findChildren(QLabel)]
+        for name in expected:
+            self.assertIn(name, labels)
+        self.assertEqual((zone.subzone1_name, zone.subzone2_name), ("1", "2"))
+
     def test_each_zone_has_its_own_labels_and_only_configured_lines(self):
         zones = [
             Orange(name="А", subzone1_present=True, subzone1_name="Вход"),

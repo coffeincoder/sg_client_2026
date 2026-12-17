@@ -12,6 +12,7 @@ import paths
 from src.data.ScenarioItemModel import ScenarioItemModel
 from src.data.ScenarioModel import ScenarioModel
 from src.ui.custom.ElidingLabel import ElidingLabel
+from src.ui.custom.zone.channel_label import channel_label
 from src.ui.fragments.SheduleWindow import ScheduleWindow
 
 
@@ -266,7 +267,7 @@ class ZoneLayoutManager:
             row = QHBoxLayout()
             row.setSpacing(10)
             for number in self._present_lines(zone, key):
-                name = (getattr(zone, f"subzone{number}_name") or "").strip() or f"Канал {number}"
+                name = channel_label(zone, number)
                 label = ElidingLabel(name)
                 label.setTextFormat(Qt.PlainText)
                 label.setStyleSheet("color: #D8DEE9;")
