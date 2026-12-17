@@ -213,7 +213,6 @@ class Ui_MainWindow(object):
         current_files_layout.addWidget(self.file_list_widget, 1)
 
         self.scenarios_tab = QWidget()
-        self.scenarios_tab.setMaximumWidth(900)
         self.scenarios_layout = QVBoxLayout(self.scenarios_tab)
 
         tab_widget = QtWidgets.QTabWidget(self.central_widget)

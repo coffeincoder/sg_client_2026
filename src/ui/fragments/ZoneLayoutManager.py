@@ -5,16 +5,43 @@ from PyQt5.QtGui import QFont, QFontMetrics
 from PyQt5.QtWidgets import (
     QPushButton, QListWidget, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout,
     QComboBox, QListWidgetItem, QListView, QGroupBox, QDialog, QDialogButtonBox,
-    QMessageBox, QCheckBox, QScrollArea, QSizePolicy
+    QMessageBox, QCheckBox, QScrollArea, QSizePolicy, QWidget, QBoxLayout
 )
 import json
 import paths
 from src.data.ScenarioItemModel import ScenarioItemModel
 from src.data.ScenarioModel import ScenarioModel
+from src.ui.custom.ElidingLabel import ElidingLabel
 from src.ui.fragments.SheduleWindow import ScheduleWindow
 
 
+class ScenarioLineFields(QWidget):
+    """На узкой вкладке переносит вторую группу целиком, сохраняя выбор."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows = QBoxLayout(QBoxLayout.LeftToRight, self)
+        self.rows.setContentsMargins(0, 0, 0, 0)
+        self.rows.setSpacing(12)
+        self.field_count = 0
+
+    def add_group(self, layout):
+        self.field_count += layout.count()
+        self.rows.addLayout(layout, layout.count())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        stack = self.field_count > 4 and event.size().width() < 140 * self.field_count
+        self.rows.setDirection(QBoxLayout.TopToBottom if stack else QBoxLayout.LeftToRight)
+
+
 class ZoneLayoutManager:
+    LINE_GROUPS = {'g1': range(1, 5), 'g2': range(5, 9)}
+
+    @classmethod
+    def _present_lines(cls, zone, group):
+        return [n for n in cls.LINE_GROUPS[group] if getattr(zone, f"subzone{n}_present")]
+
     def __init__(self, main_window):
         self.main_window = main_window
         self.is_layout_created = False
@@ -99,16 +126,12 @@ class ZoneLayoutManager:
         scenario_items = []
         for group_combos in self.main_window.scen_group_combos:
             zone_label = group_combos['zone'].text()
-            combox_main = group_combos['g1'][0]
-            combox_esp = group_combos['g2'][0]
-
-            selected_file = combox_main.currentText()
-            selected_file_esp = combox_esp.currentText() or ""
+            main, esp = group_combos['g1'], group_combos['g2']
 
             scenario_item = ScenarioItemModel(
                 zone=zone_label,
-                file=selected_file,
-                file_esp=selected_file_esp
+                file=main[0].currentText() if main else "",
+                file_esp=esp[0].currentText() if esp else ""
             )
             scenario_items.append(scenario_item)
 
@@ -157,12 +180,23 @@ class ZoneLayoutManager:
             "ScenarioItems": []
         }
 
+        previous = all_scenarios.get(scenario.scenarioName, {}).get("ScenarioItems", [])
+        previous_by_zone = {row["zone"]: row for row in previous}
         for item in scenario.ScenarioItems:
             # Ищем данные зоны
             zone_data = next(
                 (zone for zone in self.main_window.zones_repo.get_all() if zone.name == item.zone),
                 None
             )
+
+            # Скрытая группа не редактировалась. Сохраняем её выбор только
+            # из того же сценария и той же зоны.
+            old = previous_by_zone.get(item.zone)
+            if old and zone_data:
+                if not self._present_lines(zone_data, 'g1'):
+                    item.file = old.get("file", "")
+                if not self._present_lines(zone_data, 'g2'):
+                    item.file_esp = old.get("file_esp", "")
 
             # Ищем данные основного файла
             file_data = next(
@@ -218,6 +252,50 @@ class ZoneLayoutManager:
             print("Файл scenarios.json не найден.")
             return None
 
+    def _add_zone_fields(self, layout, zone, headers):
+        title = QLabel(zone.name)
+        title.setTextFormat(Qt.PlainText)
+        title.setStyleSheet("font-weight: bold; color: #ECEFF4; padding-top: 6px;")
+        title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        title.setToolTip(zone.name)
+        layout.addWidget(title)
+
+        fields = ScenarioLineFields()
+        groups = {'zone': title, 'g1': [], 'g2': []}
+        for key in self.LINE_GROUPS:
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            for number in self._present_lines(zone, key):
+                name = (getattr(zone, f"subzone{number}_name") or "").strip() or f"Канал {number}"
+                label = ElidingLabel(name)
+                label.setTextFormat(Qt.PlainText)
+                label.setStyleSheet("color: #D8DEE9;")
+                combo = QComboBox()
+                combo.setProperty("lineNumber", number)
+                combo.setAccessibleName(name)
+                combo.setToolTip(f"{name} · Линия {number}")
+                combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+                combo.setMinimumHeight(32)
+                self.setup_combobox_style(combo)
+                combo.addItems([""] + headers)
+
+                cell = QVBoxLayout()
+                cell.setSpacing(4)
+                cell.addWidget(label)
+                cell.addWidget(combo)
+                row.addLayout(cell, 1)
+                groups[key].append(combo)
+
+            if groups[key]:
+                self._bind_group(groups[key])
+                fields.add_group(row)
+
+        if fields.field_count:
+            layout.addWidget(fields)
+        else:
+            layout.addWidget(QLabel("Нет настроенных линий"))
+        self.main_window.scen_group_combos.append(groups)
+
     def create_layouts(self):
         self.clear_layout(self.main_window.scenarios_layout)
         self.is_layout_created = False
@@ -225,7 +303,6 @@ class ZoneLayoutManager:
         if self.is_layout_created:
             return
 
-        self.main_window.scen_layouts = []
         self.main_window.scen_group_combos = []
 
         layout = QVBoxLayout()
@@ -380,90 +457,9 @@ class ZoneLayoutManager:
         group_layout.setContentsMargins(6, 6, 6, 6)
         group.setLayout(group_layout)
 
-        # --- Заголовки ---
-        header_layout = QHBoxLayout()
-        header_layout.setSpacing(8)
-        header_layout.setContentsMargins(0, 0, 0, 0)
-
-        lbl_zone = QLabel("Зона")
-        lbl_zone.setFont(QFont("Arial", 11))
-        lbl_zone.setStyleSheet("font-weight: bold; color: #ECEFF4;")
-        lbl_zone.setFixedWidth(130)
-
-        lbl_group1 = QLabel("Orange (линии 1-4)")
-        lbl_group1.setFont(QFont("Arial", 11))
-        lbl_group1.setStyleSheet("font-weight: bold; color: #ECEFF4;")
-
-        lbl_group_gap = QLabel("")
-        lbl_group_gap.setFixedWidth(12)
-
-        lbl_group2 = QLabel("ESP32 (линии 5-8)")
-        lbl_group2.setFont(QFont("Arial", 11))
-        lbl_group2.setStyleSheet("font-weight: bold; color: #ECEFF4;")
-
-        header_layout.addWidget(lbl_zone)
-        header_layout.addWidget(lbl_group1, 4)
-        header_layout.addWidget(lbl_group_gap)
-        header_layout.addWidget(lbl_group2, 4)
-        group_layout.addLayout(header_layout)
-
-        # --- Добавление зон ---
-        all_zones = self.main_window.zones_repo.get_all()
         headers = [item.header for item in self.main_window.files_repo.file_list]
-
-        for zone in all_zones:
-            zone_name = zone.name
-            horizontal_layout = QHBoxLayout()
-            horizontal_layout.setSpacing(8)
-            horizontal_layout.setContentsMargins(0, 0, 0, 0)
-
-            zone_label = QLabel(zone_name)
-            zone_label.setFont(QFont("Arial", 11))
-            zone_label.setFixedWidth(130)
-            zone_label.setStyleSheet("""
-                QLabel {
-                    color: #D8DEE9;
-                    padding: 8px 5px;
-                }
-            """)
-            horizontal_layout.addWidget(zone_label)
-
-            group1_combos = []
-            group2_combos = []
-
-            for line_num in range(1, 9):
-                combox = QComboBox()
-                combox.setFont(QFont("Arial", 11))
-                combox.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-                self.setup_combobox_style(combox)
-                combox.addItems([""] + headers)
-                combox.setMinimumWidth(90)
-
-                if line_num <= 4:
-                    combox.setToolTip(f"Orange, линия {line_num}")
-                    group1_combos.append(combox)
-                else:
-                    combox.setToolTip(f"ESP32, линия {line_num}")
-                    group2_combos.append(combox)
-
-                horizontal_layout.addWidget(combox, 1)
-
-                if line_num == 4:
-                    gap = QLabel("")
-                    gap.setFixedWidth(12)
-                    horizontal_layout.addWidget(gap)
-
-            self._bind_group(group1_combos)
-            self._bind_group(group2_combos)
-
-            group_layout.addLayout(horizontal_layout)
-            self.main_window.scen_layouts.append(horizontal_layout)
-            self.main_window.scen_group_combos.append({
-                'zone': zone_label,
-                'g1': group1_combos,
-                'g2': group2_combos,
-            })
-
+        for zone in self.main_window.zones_repo.get_all():
+            self._add_zone_fields(group_layout, zone, headers)
         group_layout.addStretch()
 
         # --- Расписание ---
