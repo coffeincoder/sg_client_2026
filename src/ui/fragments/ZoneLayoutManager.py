@@ -1,10 +1,13 @@
 # src/ui/ZoneLayoutManager.py
+from collections import Counter
 from datetime import datetime
-from PyQt5.QtCore import Qt, QSize
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from PyQt5.QtCore import Qt, QSize, QSignalBlocker
 from PyQt5.QtGui import QFont, QFontMetrics
 from PyQt5.QtWidgets import (
     QPushButton, QListWidget, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout,
-    QComboBox, QListWidgetItem, QListView, QGroupBox, QDialog, QDialogButtonBox,
+    QComboBox, QListView, QGroupBox, QDialog, QDialogButtonBox,
     QMessageBox, QCheckBox, QScrollArea, QSizePolicy, QWidget, QBoxLayout
 )
 import json
@@ -14,6 +17,22 @@ from src.data.ScenarioModel import ScenarioModel
 from src.ui.custom.ElidingLabel import ElidingLabel
 from src.ui.custom.zone.channel_label import channel_label
 from src.ui.fragments.SheduleWindow import ScheduleWindow
+
+
+def _write_scenarios(scenarios):
+    """Заменяем файл только после успешной записи всех сценариев."""
+    target = Path(paths.scenario)
+    stream = NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent,
+                                prefix=".scenario-", delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream:
+            json.dump(scenarios, stream, ensure_ascii=False, indent=4)
+        if target.exists():
+            temp.chmod(target.stat().st_mode & 0o777)
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 class ScenarioLineFields(QWidget):
@@ -99,144 +118,109 @@ class ZoneLayoutManager:
         """)
         combobox.setView(list_view)
 
-    def _bind_group(self, group):
-        """Автозаполнение группы ТОЛЬКО от первого combo-box'а: выбор файла в
-        первом боксе группы проставляет его в остальные (2-4) как удобный
-        дефолт. Боксы 2-4 дальше НЕЗАВИСИМЫ — их изменение никого не цепляет.
-        Флаг self._autofill_guard защищает от рекурсии сигналов."""
-        if len(group) < 2:
-            return
+    @staticmethod
+    def _bind_group(group):
+        """Предложить один файл для новой группы до первой ручной правки."""
         first = group[0]
-        rest = group[1:]
 
-        def on_first_changed(_idx):
-            if getattr(self, "_autofill_guard", False):
+        def on_change(combo):
+            if first.property("edited"):
                 return
-            self._autofill_guard = True
-            try:
-                text = first.currentText()
-                for cb in rest:
-                    cb.setCurrentText(text)
-            finally:
-                self._autofill_guard = False
+            first.setProperty("edited", True)
+            if combo is first:
+                for other in group[1:]:
+                    other.setCurrentIndex(first.currentIndex())
 
-        first.currentIndexChanged.connect(on_first_changed)
-        # боксы 2-4 (rest) обработчик НЕ получают -> независимы
+        for combo in group:
+            combo.currentIndexChanged.connect(lambda _, cb=combo: on_change(cb))
 
-    def scen_save(self):
-        scenario_items = []
-        for group_combos in self.main_window.scen_group_combos:
-            zone_label = group_combos['zone'].text()
-            main, esp = group_combos['g1'], group_combos['g2']
-
-            scenario_item = ScenarioItemModel(
-                zone=zone_label,
-                file=main[0].currentText() if main else "",
-                file_esp=esp[0].currentText() if esp else ""
-            )
-            scenario_items.append(scenario_item)
-
+    def _read_form(self):
         scenario_name = self.main_window.scenario_title_edit.text().strip()
-        if not scenario_name:
-            #QMessageBox.warning(self.main_window, "Ошибка", "Введите название сценария.")
-            return
+        items = []
+        for group in self.main_window.scen_group_combos:
+            line_files = {
+                str(combo.property("lineNumber")): combo.currentData()
+                for combo in group["g1"] + group["g2"]
+            }
+            items.append(ScenarioItemModel(zone=group["zone"].text(), line_files=line_files))
+        return ScenarioModel(scenarioName=scenario_name, ScenarioItems=items)
 
-        scenario = ScenarioModel(scenarioName=scenario_name, ScenarioItems=scenario_items)
+    def scen_save(self, *, select=True):
+        scenario = self._read_form()
+        if not scenario.scenarioName:
+            return
+        if not select and scenario == self._saved_form:
+            return
         self.save_scen(scenario)
+        self._saved_form = scenario
+        if select:
+            self.update_listwidget(scenario.scenarioName)
+
+    @staticmethod
+    def _restore_combo(combo, saved):
+        # Не запускаем автозаполнение при чтении или смене сценария.
+        with QSignalBlocker(combo):
+            if combo.property("missing"):
+                combo.removeItem(combo.count() - 1)
+                combo.setProperty("missing", False)
+            combo.setCurrentIndex(0)
+            if not saved:
+                return
+            filename = saved.get("filename")
+            header = saved.get("header")
+            key = "filename" if filename else "header"
+            for index in range(1, combo.count()):
+                if combo.itemData(index)[key] == saved[key]:
+                    combo.setCurrentIndex(index)
+                    return
+            # Не подменяем пропавший файл одноимённым при автосохранении.
+            combo.addItem(f"Нет в списке: {filename or header}", saved)
+            combo.setProperty("missing", True)
+            combo.setCurrentIndex(combo.count() - 1)
+
+    def _show_items(self, items):
+        by_zone = {item.zone: item.line_files for item in items}
+        for group in self.main_window.scen_group_combos:
+            lines = by_zone.get(group["zone"].text(), {})
+            for key in self.LINE_GROUPS:
+                combos = group[key]
+                for combo in combos:
+                    number = str(combo.property("lineNumber"))
+                    self._restore_combo(combo, lines.get(number))
+                if combos:
+                    combos[0].setProperty("edited", any(cb.currentIndex() > 0 for cb in combos))
 
     def scen_load(self):
-        self.scen_save()  # Сохраняем текущее состояние перед загрузкой
-        selected_item = self.main_window.scenario_listwidget.currentItem()
-        scenario_name = selected_item.text() if selected_item else None
-
-        scenario = self.load_scen(scenario_name)
-        if not scenario:
+        selected = self.main_window.scenario_listwidget.currentItem()
+        if not selected:
             return
-
-        for group_combos in self.main_window.scen_group_combos:
-            zone_label = group_combos['zone'].text()
-
-            saved_item = next((item for item in scenario.ScenarioItems if item.zone == zone_label), None)
-            if saved_item:
-                for cb in group_combos['g1']:
-                    cb.setCurrentText(saved_item.file)
-                for cb in group_combos['g2']:
-                    cb.setCurrentText(saved_item.file_esp)
-
-        self.main_window.scenario_title_edit.setText(scenario.scenarioName)
+        self.scen_save(select=False)
+        scenario = self.load_scen(selected.text())
+        if scenario:
+            self._show_items(scenario.ScenarioItems)
+            self.main_window.scenario_title_edit.setText(selected.text())
+            self._saved_form = self._read_form()
 
     def save_scen(self, scenario: ScenarioModel):
-        """
-        Сохраняет сценарий в JSON-файл, включая filename_esp в file_data,
-        если для зоны выбран ESP-файл.
-        """
         try:
             with open(paths.scenario, 'r', encoding='utf-8') as f:
                 all_scenarios = json.load(f)
         except FileNotFoundError:
             all_scenarios = {}
 
-        scenario_dict = {
-            "scenarioName": scenario.scenarioName,
-            "ScenarioItems": []
+        previous = all_scenarios.get(scenario.scenarioName, {})
+        previous_by_zone = {row["zone"]: row for row in previous.get("ScenarioItems", [])}
+        zones = {z.name: z for z in self.main_window.zones_repo.get_all()}
+        files = {f.filename: f for f in self.main_window.files_repo.file_list}
+        rows = []
+        for item in scenario.ScenarioItems:
+            zone = zones[item.zone]
+            rows.append(item.to_record(zone.to_json(), files, previous_by_zone.get(item.zone, {})))
+        all_scenarios[scenario.scenarioName] = {
+            **previous, "scenarioName": scenario.scenarioName, "ScenarioItems": rows
         }
 
-        previous = all_scenarios.get(scenario.scenarioName, {}).get("ScenarioItems", [])
-        previous_by_zone = {row["zone"]: row for row in previous}
-        for item in scenario.ScenarioItems:
-            # Ищем данные зоны
-            zone_data = next(
-                (zone for zone in self.main_window.zones_repo.get_all() if zone.name == item.zone),
-                None
-            )
-
-            # Скрытая группа не редактировалась. Сохраняем её выбор только
-            # из того же сценария и той же зоны.
-            old = previous_by_zone.get(item.zone)
-            if old and zone_data:
-                if not self._present_lines(zone_data, 'g1'):
-                    item.file = old.get("file", "")
-                if not self._present_lines(zone_data, 'g2'):
-                    item.file_esp = old.get("file_esp", "")
-
-            # Ищем данные основного файла
-            file_data = next(
-                (file for file in self.main_window.files_repo.file_list if file.header == item.file),
-                None
-            )
-
-            # Ищем ESP-файл и получаем его filename
-            filename_esp = None
-            if item.file_esp:  # Если выбран ESP-файл
-                esp_file = next(
-                    (file for file in self.main_window.files_repo.file_list if file.header == item.file_esp),
-                    None
-                )
-                if esp_file:
-                    filename_esp = esp_file.filename  # Сохраняем только filename
-
-            # Преобразуем file_data в словарь и добавляем filename_esp
-            file_data_dict = file_data.to_json() if file_data else None
-            if file_data_dict is not None:
-                file_data_dict["filename_esp"] = filename_esp  # Добавляем новое поле
-
-            # Формируем итоговый словарь для текущего элемента сценария
-            scenario_item_dict = {
-                "zone": item.zone,
-                "file": item.file,
-                "file_esp": item.file_esp,
-                "zone_data": zone_data.to_json() if zone_data else None,
-                "file_data": file_data_dict  # Уже с filename_esp
-            }
-
-            scenario_dict["ScenarioItems"].append(scenario_item_dict)
-
-        # Обновляем сценарий в общем списке
-        all_scenarios[scenario.scenarioName] = scenario_dict
-
-        # Записываем обратно в файл
-        with open(paths.scenario, 'w', encoding='utf-8') as f:
-            json.dump(all_scenarios, f, ensure_ascii=False, indent=4)
+        _write_scenarios(all_scenarios)
 
     def load_scen(self, scenario_name):
         try:
@@ -253,7 +237,7 @@ class ZoneLayoutManager:
             print("Файл scenarios.json не найден.")
             return None
 
-    def _add_zone_fields(self, layout, zone, headers):
+    def _add_zone_fields(self, layout, zone, choices):
         title = QLabel(zone.name)
         title.setTextFormat(Qt.PlainText)
         title.setStyleSheet("font-weight: bold; color: #ECEFF4; padding-top: 6px;")
@@ -278,7 +262,9 @@ class ZoneLayoutManager:
                 combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
                 combo.setMinimumHeight(32)
                 self.setup_combobox_style(combo)
-                combo.addItems([""] + headers)
+                combo.addItem("")
+                for label_text, ref in choices:
+                    combo.addItem(label_text, ref)
 
                 cell = QVBoxLayout()
                 cell.setSpacing(4)
@@ -305,6 +291,7 @@ class ZoneLayoutManager:
             return
 
         self.main_window.scen_group_combos = []
+        self._saved_form = None
 
         layout = QVBoxLayout()
         layout.setAlignment(Qt.AlignTop)
@@ -458,9 +445,14 @@ class ZoneLayoutManager:
         group_layout.setContentsMargins(6, 6, 6, 6)
         group.setLayout(group_layout)
 
-        headers = [item.header for item in self.main_window.files_repo.file_list]
+        files = self.main_window.files_repo.file_list
+        counts = Counter(item.header for item in files)
+        choices = []
+        for item in files:
+            label = item.header if counts[item.header] == 1 else f"{item.header} ({item.filename})"
+            choices.append((label, {"header": item.header, "filename": item.filename}))
         for zone in self.main_window.zones_repo.get_all():
-            self._add_zone_fields(group_layout, zone, headers)
+            self._add_zone_fields(group_layout, zone, choices)
         group_layout.addStretch()
 
         # --- Расписание ---
@@ -531,7 +523,7 @@ class ZoneLayoutManager:
             self.schedule_window = ScheduleWindow(self.main_window, scenario_name)
             self.schedule_window.showMaximized()
 
-    def update_listwidget(self):
+    def update_listwidget(self, selected_name=None):
         try:
             with open(paths.scenario, 'r', encoding='utf-8') as f:
                 all_scenarios = json.load(f)
@@ -539,11 +531,14 @@ class ZoneLayoutManager:
         except FileNotFoundError:
             scenario_names = []
 
-        self.main_window.scenario_listwidget.clear()
-        for name in scenario_names:
-            if name.strip():
-                item = QListWidgetItem(name)
-                self.main_window.scenario_listwidget.addItem(item)
+        widget = self.main_window.scenario_listwidget
+        with QSignalBlocker(widget):
+            widget.clear()
+            widget.addItems([name for name in scenario_names if name.strip()])
+            if selected_name:
+                matches = widget.findItems(selected_name, Qt.MatchExactly)
+                if matches:
+                    widget.setCurrentItem(matches[0])
 
     def clear_layout(self, layout):
         while layout.count():
@@ -554,13 +549,22 @@ class ZoneLayoutManager:
                 self.clear_layout(child.layout())
 
     def add_scenario(self):
+        self.scen_save(select=False)
+        # Несколько нажатий за одну секунду должны создать разные записи.
         now = datetime.now()
         formatted_datetime = now.strftime("%Y-%m-%d %H:%M:%S")
         scenario_name = 'Новый сценарий от ' + formatted_datetime
+        base_name = scenario_name
+        suffix = 2
+        while self.main_window.scenario_listwidget.findItems(scenario_name, Qt.MatchExactly):
+            scenario_name = f"{base_name} ({suffix})"
+            suffix += 1
         scenario = ScenarioModel(scenarioName=scenario_name, ScenarioItems=[])
         self.save_scen(scenario)
+        self._show_items([])
         self.main_window.scenario_title_edit.setText(scenario_name)
-        self.update_listwidget()
+        self._saved_form = self._read_form()
+        self.update_listwidget(scenario_name)
 
     def delete_scenario(self):
         scenario_name = self.main_window.scenario_title_edit.text().strip()
@@ -572,9 +576,9 @@ class ZoneLayoutManager:
                 all_scenarios = json.load(f)
             if scenario_name in all_scenarios:
                 del all_scenarios[scenario_name]
-                with open(paths.scenario, 'w', encoding='utf-8') as f:
-                    json.dump(all_scenarios, f, ensure_ascii=False, indent=4)
+                _write_scenarios(all_scenarios)
             self.main_window.scenario_title_edit.clear()
+            self._show_items([])
             self.update_listwidget()
         except FileNotFoundError:
             pass
@@ -640,9 +644,9 @@ class ZoneLayoutManager:
                     all_scenarios = json.load(f)
                 if current_name in all_scenarios:
                     all_scenarios[new_name] = all_scenarios.pop(current_name)
-                    with open(paths.scenario, 'w', encoding='utf-8') as f:
-                        json.dump(all_scenarios, f, ensure_ascii=False, indent=4)
+                    all_scenarios[new_name]["scenarioName"] = new_name
+                    _write_scenarios(all_scenarios)
                 self.main_window.scenario_title_edit.setText(new_name)
-                self.update_listwidget()
+                self.update_listwidget(new_name)
             except FileNotFoundError:
                 pass

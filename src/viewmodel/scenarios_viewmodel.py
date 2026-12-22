@@ -14,6 +14,7 @@ from PyQt5.QtCore import QObject
 import paths
 from src.data.FileModel import FileItem
 from src.data.ScenarioItem import ScenarioItem
+from src.data.ScenarioItemModel import ScenarioItemModel
 from src.data.ScenarioModel import ScenarioModel
 from src.data.ZoneModel import Orange
 from src.utils.logger_config import setup_logger
@@ -74,6 +75,7 @@ class ScenariosViewModel(QObject):
                     zone=zone_obj,
                     file=file_obj,
                     file_esp_filename=esp_filename,
+                    line_files=ScenarioItemModel.from_dict(item).line_files,
                 )
 
                 scenario_items.append(scenario_item)

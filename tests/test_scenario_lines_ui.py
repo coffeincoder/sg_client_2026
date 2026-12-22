@@ -8,13 +8,15 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtWidgets import QApplication, QComboBox, QLabel, QMainWindow, QScrollArea
+from PyQt5.QtCore import QEvent
+from PyQt5.QtWidgets import QApplication, QComboBox, QLabel, QMainWindow, QPushButton, QScrollArea
 
 import paths
 from src.data.FileModel import FileItem
 from src.data.ZoneModel import Orange
 from src.ui.fragments.ZoneLayoutManager import ZoneLayoutManager
 from src.ui.root.UI_MainWindow import Ui_MainWindow
+from src.viewmodel.scenarios_viewmodel import ScenariosViewModel
 
 
 class ScenarioWindow(QMainWindow, Ui_MainWindow):
@@ -33,12 +35,13 @@ class TestScenarioLinesUI(unittest.TestCase):
         self.win = ScenarioWindow()
         self.win.setupUi(self.win)
         self.addCleanup(self.win.close)
-        self.win.files_repo = SimpleNamespace(file_list=[SimpleNamespace(header="А" * 120)])
+        self.win.files_repo = SimpleNamespace(file_list=[FileItem("А" * 120, "long.mp3", "", 1, "")])
         self.manager = ZoneLayoutManager(self.win)
 
     def show_zones(self, *zones, width=1300):
         self.win.zones_repo = SimpleNamespace(get_all=lambda: zones)
         self.manager.create_layouts()
+        self.app.sendPostedEvents(None, QEvent.DeferredDelete)
         self.win.filelist_tab_widget.setCurrentWidget(self.win.scenarios_tab)
         self.win.resize(width, 760)
         self.win.show()
@@ -117,6 +120,8 @@ class TestScenarioLinesUI(unittest.TestCase):
         self.assertEqual(original["file_esp"], "Музыка")
         self.assertEqual(original["file_data"]["filename_esp"], "music.mp3")
         self.assertEqual(saved["Другой"]["ScenarioItems"][0]["file_esp"], "")
+        fields = self.reopen(Orange(name="А", subzone2_present=True, subzone7_present=True))
+        self.assertEqual([cb.currentText() for cb in fields], ["Текст", "Музыка"])
 
     def test_four_fields_keep_group_autofill_for_nonconsecutive_lines(self):
         zone = Orange(subzone2_present=True, subzone4_present=True,
@@ -127,3 +132,166 @@ class TestScenarioLinesUI(unittest.TestCase):
         self.assertEqual([cb.currentIndex() for cb in fields], [1, 1, 0, 0])
         fields[1].setCurrentIndex(0)
         self.assertEqual([cb.currentIndex() for cb in fields], [1, 0, 0, 0])
+
+    def save_as(self, name):
+        self.win.scenario_title_edit.setText(name)
+        save = next(b for b in self.win.scenarios_tab.findChildren(QPushButton)
+                    if b.text() == "Сохранить" and b.isVisible())
+        save.click()
+        return json.loads(Path(paths.scenario).read_text(encoding="utf-8"))[name]["ScenarioItems"]
+
+    def reopen(self, *zones, row=0):
+        fields = self.show_zones(*zones)
+        self.win.scenario_listwidget.setCurrentRow(row)
+        return fields
+
+    def test_save_and_reopen_eight_independent_files(self):
+        zone = Orange(**{f"subzone{n}_present": True for n in range(1, 9)})
+        files = [FileItem(f"Текст {n}", f"{n}.mp3", "", 5, "") for n in range(1, 9)]
+        self.win.files_repo.file_list = files
+        fields = self.show_zones(zone)
+        for n, combo in enumerate(fields, 1):
+            combo.setCurrentIndex(n)
+        row, = self.save_as("Восемь")
+        self.win.files_repo.file_list = list(reversed(files))
+        fields = self.reopen(zone)
+        self.assertEqual([cb.currentText() for cb in fields], [f.header for f in files])
+        self.assertEqual([row["line_files"][str(n)]["filename"] for n in range(1, 9)],
+                         [f.filename for f in files])
+        self.assertEqual((row["file"], row["file_esp"]), ("Текст 1", "Текст 5"))
+        self.assertEqual(row["file_data"]["filename_esp"], "5.mp3")
+        self.assertNotIn("filename_esp", vars(files[0]))
+        fields[0].setCurrentIndex(0)
+        fields[5].setCurrentIndex(0)
+        self.manager.scen_save()
+        fields = self.reopen(zone)
+        self.assertEqual([cb.currentText() for cb in fields],
+                         ["", "Текст 2", "Текст 3", "Текст 4", "Текст 5", "", "Текст 7", "Текст 8"])
+
+    def test_legacy_groups_migrate_on_save_and_keep_hidden_lines(self):
+        self.win.files_repo.file_list = [FileItem(h, h + ".mp3", "", 5, "") for h in ("А", "Б")]
+        path = Path(paths.scenario)
+        legacy = {"Тест": {"scenarioName": "Тест", "ScenarioItems": [
+            {"zone": "Зона", "file": "А", "file_esp": "Б"}]}}
+        path.write_text(json.dumps(legacy), encoding="utf-8")
+        zone = Orange(name="Зона", subzone2_present=True, subzone4_present=True,
+                      subzone7_present=True)
+        fields = self.reopen(zone)
+        self.assertEqual([cb.currentText() for cb in fields], ["А", "А", "Б"])
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), legacy)
+        fields[1].setCurrentIndex(2)
+        self.manager.scen_save()
+        zone.subzone4_present = False
+        fields = self.reopen(zone)
+        fields[0].setCurrentIndex(0)
+        self.manager.scen_save()
+        zone.subzone4_present = True
+        fields = self.reopen(zone)
+        self.assertEqual([cb.currentText() for cb in fields], ["", "Б", "Б"])
+
+    def test_sparse_lines_two_zones_and_equal_headers(self):
+        files = [FileItem("Общее", f"{n}.mp3", "", 5, "") for n in (1, 2)]
+        self.win.files_repo.file_list = files
+        zones = [Orange(name=name, subzone2_present=True, subzone7_present=True)
+                 for name in ("А", "Б")]
+        fields = self.show_zones(*zones)
+        for cb, index in zip(fields, [1, 2, 1, 1]):
+            cb.setCurrentIndex(index)
+        a, b = self.save_as("Две зоны")
+        self.assertEqual(set(a["line_files"]), {"2", "7"})
+        self.assertEqual(a["file_data"]["filename_esp"], "2.mp3")
+        self.assertEqual(b["file_data"]["filename_esp"], "1.mp3")
+        files[1].header = "Новое имя"
+        fields = self.reopen(*zones)
+        self.assertEqual([cb.currentIndex() for cb in fields], [1, 2, 1, 1])
+        self.assertEqual(fields[1].currentText(), "Новое имя")
+
+    def test_switching_scenarios_clears_absent_zones_and_keeps_missing_file(self):
+        self.win.files_repo.file_list = [FileItem("Текст", "one.mp3", "", 5, "")]
+        a = Orange(name="А", subzone1_present=True)
+        b = Orange(name="Б", subzone5_present=True)
+        fields = self.show_zones(a, b)
+        fields[1].setCurrentIndex(1)
+        self.save_as("Первый")
+        self.show_zones(a)
+        self.save_as("Второй")
+        self.win.files_repo.file_list = [FileItem("Текст", "other.mp3", "", 5, "")]
+        fields = self.reopen(a, b)
+        self.assertIn("one.mp3", fields[1].currentText())
+        self.win.scenario_listwidget.setCurrentRow(1)
+        self.assertEqual([cb.currentIndex() for cb in fields], [0, 0])
+        data = json.loads(Path(paths.scenario).read_text(encoding="utf-8"))
+        self.assertEqual(data["Первый"]["ScenarioItems"][1]["line_files"]["5"]["filename"], "one.mp3")
+
+    def test_playback_reader_sees_both_formats_including_esp_only(self):
+        zone = Orange(name="А", subzone2_present=True, subzone7_present=True)
+        self.win.files_repo.file_list = [FileItem("Текст", "one.mp3", "", 5, "")]
+        fields = self.show_zones(zone)
+        fields[1].setCurrentIndex(1)
+        self.save_as("Только ESP")
+        fields[0].setCurrentIndex(1)
+        self.save_as("Оба")
+        reader = ScenariosViewModel(self.win)
+        scenes = reader.load_scenarios()
+        esp = scenes["Только ESP"].ScenarioItems[0]
+        self.assertIsNone(esp.file)
+        self.assertIsNone(esp.line_files["2"])
+        self.assertEqual(esp.line_files["7"]["filename"], "one.mp3")
+        both = scenes["Оба"].ScenarioItems[0]
+        self.assertEqual(both.file.filename, "one.mp3")
+        self.assertEqual(both.file_esp_filename, "one.mp3")
+        path = Path(paths.scenario)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        del data["Оба"]["ScenarioItems"][0]["line_files"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        legacy = reader.load_scenarios()["Оба"].ScenarioItems[0]
+        self.assertEqual(legacy.line_files["2"]["filename"], "one.mp3")
+        self.assertEqual(legacy.line_files["7"]["filename"], "one.mp3")
+
+    def test_add_new_scenario_preserves_previous_and_selects_empty_form(self):
+        zone = Orange(name="А", subzone1_present=True, subzone3_present=True)
+        fields = self.show_zones(zone)
+        fields[1].setCurrentIndex(1)
+        self.save_as("Первый")
+        self.assertEqual(self.win.scenario_listwidget.currentItem().text(), "Первый")
+        fields[0].setCurrentIndex(1)
+        self.manager.add_scenario()
+        self.assertEqual(self.win.scenario_listwidget.currentRow(), 1)
+        self.assertEqual([cb.currentIndex() for cb in fields], [0, 0])
+        self.win.scenario_listwidget.setCurrentRow(0)
+        self.assertEqual([cb.currentIndex() for cb in fields], [1, 1])
+
+    def test_manual_change_survives_edit_to_first_field(self):
+        zone = Orange(subzone1_present=True, subzone3_present=True)
+        self.win.files_repo.file_list = [FileItem(h, h + ".mp3", "", 5, "") for h in ("А", "Б")]
+        fields = self.show_zones(zone)
+        fields[1].setCurrentIndex(2)
+        fields[0].setCurrentIndex(1)
+        self.assertEqual([cb.currentIndex() for cb in fields], [1, 2])
+
+    def test_browsing_legacy_scenarios_does_not_rewrite_them(self):
+        path = Path(paths.scenario)
+        data = {name: {"scenarioName": name, "ScenarioItems": [
+            {"zone": "А", "file": "Старый", "file_esp": ""}
+        ]} for name in ("Утро", "Вечер")}
+        before = json.dumps(data).encode()
+        path.write_bytes(before)
+        zone = Orange(name="А", subzone2_present=True, subzone7_present=True)
+        fields = self.reopen(zone)
+        self.win.scenario_listwidget.setCurrentRow(1)
+        self.assertEqual(path.read_bytes(), before)
+        fields[0].setCurrentIndex(1)
+        self.win.scenario_listwidget.setCurrentRow(0)
+        saved = json.loads(path.read_bytes())
+        self.assertEqual(saved["Утро"], data["Утро"])
+        self.assertEqual(set(saved["Вечер"]["ScenarioItems"][0]["line_files"]), {"2", "7"})
+
+    def test_failed_write_keeps_previous_scenarios(self):
+        self.show_zones(Orange(subzone1_present=True))
+        self.save_as("Тест")
+        path = Path(paths.scenario)
+        before = path.read_bytes()
+        with patch("json.dump", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.manager.scen_save()
+        self.assertEqual(path.read_bytes(), before)
