@@ -14,6 +14,7 @@ from PyQt5.QtWidgets import QApplication, QComboBox, QLabel, QMainWindow, QPushB
 import paths
 from src.data.FileModel import FileItem
 from src.data.ZoneModel import Orange
+from src.operations_with_scenarios.scenario_transfer import prepare_scenario_transfer
 from src.ui.fragments.ZoneLayoutManager import ZoneLayoutManager
 from src.ui.root.UI_MainWindow import Ui_MainWindow
 from src.viewmodel.scenarios_viewmodel import ScenariosViewModel
@@ -167,6 +168,31 @@ class TestScenarioLinesUI(unittest.TestCase):
         fields = self.reopen(zone)
         self.assertEqual([cb.currentText() for cb in fields],
                          ["", "Текст 2", "Текст 3", "Текст 4", "Текст 5", "", "Текст 7", "Текст 8"])
+
+    def test_saved_scenario_and_form_give_same_map_for_current_zone(self):
+        zone = Orange(name="Корпус А", subzone2_present=True, subzone5_present=True,
+                      subzone8_present=True)
+        audio_dir = Path(paths.scenario).parent
+        self.win.files_repo.file_list = [
+            FileItem("Вход", "start.mp3", "", 5, ""),
+            FileItem("Перерыв", "pause.mp3", "", 5, ""),
+        ]
+        for file in self.win.files_repo.file_list:
+            (audio_dir / file.filename).touch()
+        fields = self.show_zones(zone)
+        for combo, index in zip(fields, [1, 2, 1]):
+            combo.setCurrentIndex(index)
+        self.save_as("Перемена")
+        form, = self.manager._read_form().ScenarioItems
+        saved, = ScenariosViewModel(self.win).load_scenarios()["Перемена"].ScenarioItems
+        for item in (form, saved):
+            transfer = prepare_scenario_transfer(zone, item.line_files, audio_dir)
+            self.assertEqual(json.loads(transfer.map_json), [
+                {"file": "start.mp3", "line": 2},
+                {"file": "pause.mp3", "line": 5},
+                {"file": "start.mp3", "line": 8},
+            ])
+            self.assertEqual(transfer.audio_files, (audio_dir / "start.mp3", audio_dir / "pause.mp3"))
 
     def test_legacy_groups_migrate_on_save_and_keep_hidden_lines(self):
         self.win.files_repo.file_list = [FileItem(h, h + ".mp3", "", 5, "") for h in ("А", "Б")]
