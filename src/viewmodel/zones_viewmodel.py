@@ -7,13 +7,13 @@ system_checker, layout_manager) остаются на View — доступ че
 ZonesViewModel.__init__ ЛЁГКИЙ: только self.view.
 """
 import logging
-import subprocess
 
 from PyQt5.QtCore import QObject, pyqtSlot
 from PyQt5.QtWidgets import QDialog, QMessageBox
 
 from src.data.OrangeStatus import OrangeStatus
 from src.data.ZoneModel import Orange
+from src.network.zone_discovery import search_zone_ips
 from src.ui.fragments.UI_AddZoneWindow import UI_AddZoneWindow
 from src.utils.logger_config import setup_logger
 from src.viewmodel.channel_utils import resolve_active
@@ -84,9 +84,15 @@ class ZonesViewModel(QObject):
     def auto_search_zones(self):
         self.view.progressBar.setRange(0, 0)
         self.view.app.processEvents()
-        result = subprocess.run(['bash', 'src/SCAN.sh'], stdout=subprocess.PIPE)
-        output = result.stdout.decode()
-        lines = output.splitlines()
+        try:
+            lines = search_zone_ips()
+        except (ValueError, OSError) as error:
+            self.view.statusbar.showMessage(str(error), 10000)
+            return
+        finally:
+            self.view.progressBar.setRange(0, 100)
+            self.view.progressBar.setValue(0)
+            self.view.app.processEvents()
 
         for line in lines:
             new_zone = Orange(
@@ -96,9 +102,6 @@ class ZonesViewModel(QObject):
             )
             self.view.zones_repo.add_zone(new_zone)
 
-        self.view.progressBar.setRange(0, 100)
-        self.view.progressBar.setValue(0)
-        self.view.app.processEvents()
         self.update_zones()
 
     def rename_zone(self, selected_zone: Orange):
@@ -135,8 +138,8 @@ class ZonesViewModel(QObject):
         self.update_zones()
         sleep(0.1)
 
-    def add_zone(self):
-        addZoneDialog = UI_AddZoneWindow(f'зона {len(self.view.ZONE_LIST) + 1}', '192.168', self.view.ZONE_LIST)
+    def add_zone(self, *, ip="192.168"):
+        addZoneDialog = UI_AddZoneWindow(f'зона {len(self.view.ZONE_LIST) + 1}', ip, self.view.ZONE_LIST)
 
         if addZoneDialog.exec() == QDialog.Accepted:
             logger.info(f"addZoneDialog.ip_field: {addZoneDialog.get_ip_field().text()}")

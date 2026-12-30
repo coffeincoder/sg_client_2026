@@ -48,8 +48,8 @@ def test_invalid_port(self):
 
 ## Task 3 — Подключить автопоиск
 
-- [ ] В `tests/test_tcp_port.py` проверить, что кнопка «Найти» передаёт заданный порт в скрипт и тестовая замена получает его. При ошибке настройки проверить `run.assert_not_called()`.
-- [ ] Запустить `.venv/bin/python -m unittest tests.test_tcp_port -v` и убедиться, что прежний скрипт игнорирует настройку.
-- [ ] Вынести общий вызов `search_zone_ips() -> list[str]` в `src/network/zone_discovery.py`. Передавать проверенный номер отдельным аргументом в `src/SCAN.sh`. Сохранить существующую область поиска.
-- [ ] В `src/viewmodel/zones_viewmodel.py` и `src/utils/SearhDevices.py` использовать общий вызов. Показать ошибку и вернуть индикатор в исходное состояние.
-- [ ] Проверить `bash -n src/SCAN.sh` и `.venv/bin/python -m unittest discover -s tests`. Ожидается `OK`. Обновить `docs/SCENARIO_TCP.md` и сохранить изменения. Не включать в коммит рабочие JSON оператора.
+- [x] В `tests/test_tcp_port.py` проверить, что кнопка «Найти» передаёт заданный порт в скрипт и тестовая замена получает его. При ошибке настройки проверить `run.assert_not_called()`.
+- [x] Запустить `.venv/bin/python -m unittest tests.test_tcp_port -v` и убедиться, что прежний скрипт игнорирует настройку.
+- [x] Вынести общий вызов `search_zone_ips() -> list[str]` в `src/network/zone_discovery.py`. Передавать проверенный номер отдельным аргументом в `src/SCAN.sh`. Сохранить существующую область поиска.
+- [x] В `src/viewmodel/zones_viewmodel.py` и `src/utils/SearhDevices.py` использовать общий вызов. Показать ошибку и вернуть индикатор в исходное состояние.
+- [x] Проверить `bash -n src/SCAN.sh` и `.venv/bin/python -m unittest discover -s tests`. Ожидается `OK`. Обновить `docs/SCENARIO_TCP.md` и сохранить изменения. Не включать в коммит рабочие JSON оператора.

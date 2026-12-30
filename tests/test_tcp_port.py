@@ -1,15 +1,22 @@
 import json
+import os
 import socket
+import subprocess
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
 from PyQt5.QtTest import QSignalSpy
+from PyQt5.QtWidgets import QApplication, QProgressBar, QPushButton, QStatusBar
 
 import paths
 from src.network.OrangeWorkerTCP import OrangeWorkerTCP, create_socket
+from src.viewmodel.zones_viewmodel import ZonesViewModel
 
 
 class PortConfigCase(unittest.TestCase):
@@ -101,3 +108,81 @@ class TestCommandPort(PortConfigCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("tcp_port.txt", errors[0][0])
         self.assertEqual(len(finished), 1)
+
+
+class TestDiscoveryPort(PortConfigCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        super().setUp()
+        self.zones = []
+        self.view = SimpleNamespace(
+            app=self.app, progressBar=QProgressBar(), statusbar=QStatusBar(),
+            zones_repo=SimpleNamespace(add_zone=self.zones.append),
+            ZONE_LIST=self.zones, zone_list_widget=SimpleNamespace(update_zones=lambda zones: None),
+        )
+        self.vm = ZonesViewModel(self.view)
+        self.button = QPushButton("Найти")
+        self.button.clicked.connect(self.vm.auto_search_zones)
+        # Скрипт видит только тестовую программу поиска и нужные утилиты.
+        folder = self.config.parent
+        for name in ("bash", "awk"):
+            (folder / name).symlink_to("/bin/bash" if name == "bash" else "/usr/bin/awk")
+        fake = folder / "nmap"
+        fake.write_text(
+            '#!/bin/bash\n'
+            'echo "$2" > "$PORT_LOG"\n'
+            'echo "Host: 127.0.0.1 () Status: Up"\n',
+            encoding="utf-8",
+        )
+        fake.chmod(0o700)
+        self.port_log = folder / "used_port"
+        self.enterContext(patch.dict(os.environ, PATH=str(folder), PORT_LOG=str(self.port_log)))
+
+    def test_find_button_passes_config_to_script(self):
+        self.config.write_text("4321", encoding="utf-8")
+        self.button.click()
+        self.assertEqual(self.port_log.read_text().strip(), "4321")
+        self.assertEqual([zone.ip for zone in self.zones], ["127.0.0.1"])
+        self.assertEqual(self.view.progressBar.maximum(), 100)
+
+    def test_invalid_value_reports_problem_without_search(self):
+        self.config.write_text("0", encoding="utf-8")
+        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, b"")) as run:
+            self.button.click()
+            run.assert_not_called()
+        self.assertIn("tcp_port.txt", self.view.statusbar.currentMessage())
+        self.assertEqual(self.view.progressBar.maximum(), 100)
+        self.assertEqual(self.view.progressBar.value(), 0)
+
+    def test_missing_search_tool_reports_an_error(self):
+        with patch("subprocess.run", side_effect=OSError("missing")):
+            self.vm.auto_search_zones()
+        self.assertTrue(self.view.statusbar.currentMessage())
+        self.assertEqual(self.view.progressBar.maximum(), 100)
+        self.assertEqual(self.zones, [])
+
+    def test_dialog_uses_same_port_and_displays_results(self):
+        from src.utils.SearhDevices import SearchDevices
+        self.config.write_text("65535", encoding="utf-8")
+        dialog = SearchDevices(self.view)
+        self.addCleanup(dialog.close)
+        self.assertEqual(self.port_log.read_text().strip(), "65535")
+        self.assertEqual(dialog.list_widget.item(0).text(), "127.0.0.1")
+
+    def test_dialog_offers_selected_address_to_current_zone_editor(self):
+        from PyQt5.QtWidgets import QDialog
+        from src.utils.SearhDevices import SearchDevices
+        self.view.vm = SimpleNamespace(zones=self.vm)
+        dialog = SearchDevices(self.view)
+        self.addCleanup(dialog.close)
+        self.assertFalse(dialog.add_button.isEnabled())
+        dialog.list_widget.setCurrentRow(0)
+        self.assertTrue(dialog.add_button.isEnabled())
+        with patch("src.viewmodel.zones_viewmodel.UI_AddZoneWindow", autospec=True) as editor:
+            editor.return_value.exec.return_value = QDialog.Rejected
+            dialog.add()
+            self.assertEqual(editor.call_args.args[1], "127.0.0.1")
+        self.assertFalse(self.zones)

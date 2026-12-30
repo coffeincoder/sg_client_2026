@@ -1,14 +1,10 @@
-import json
-import logging
-from time import sleep
+import re
 
-from PyQt5.QtWidgets import QListWidget
+from PyQt5.QtWidgets import QDialog, QLabel, QListWidget, QPushButton, QVBoxLayout
 
-import paths
-from src.utils.NetWorkScanner import *
-from src.ui.fragments.UI_AddZoneWindow import *
+from src.network.zone_discovery import search_zone_ips
 
-logger = logging.getLogger(__name__)
+
 def get_mac_address(s):
     mac_address_pattern = r'\b([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})\b'
     match = re.search(mac_address_pattern, s)
@@ -28,38 +24,9 @@ def get_ip_address(s):
 class SearchDevices(QDialog):
 
     def add(self):
-        ip = self.list_widget.currentItem().text()
-        addZoneDialog = UI_AddZoneWindow('', ip)
-        if addZoneDialog.exec() == QDialog.Accepted:
-            print(addZoneDialog.getFields())
-            fields = addZoneDialog.getFields()
-            # добавляю zone_name,zone_IP в файл json
-
-            with open(paths.zones_json, 'r', encoding='UTF-8') as file:
-                file.seek(0)
-                data = file.read()
-                if data:
-                    existing_data = json.loads(data)
-                else:
-                    existing_data = []
-
-                new_data = {
-                    "name": fields[0],
-                    "ip": fields[1],
-                    "isChecked": True
-                }
-                if fields[0] != '':
-                    existing_data.append(new_data)
-
-                    with open(paths.zones_json, 'w') as file:
-                        json.dump(existing_data, file)
-
-
-                else:
-                    QMessageBox.information(self, 'Уведомление.',
-                                            'Введите название зоны!')
-
-            sleep(0.1)
+        item = self.list_widget.currentItem()
+        if item is not None:
+            self.main_window.vm.zones.add_zone(ip=item.text())
 
     def __init__(self, main_window):
         super().__init__()
@@ -68,9 +35,12 @@ class SearchDevices(QDialog):
         # Создание кнопки "Добавить"
         self.list_widget = QListWidget()
         self.add_button = QPushButton('Добавить')
+        self.add_button.setEnabled(False)
+        self.list_widget.currentRowChanged.connect(lambda row: self.add_button.setEnabled(row >= 0))
         self.add_button.clicked.connect(self.add)
         # Создание кнопки "Закрыть"
         self.close_button = QPushButton('Закрыть')
+        self.close_button.clicked.connect(self.close)
 
         # Создание вертикального макета и добавление виджетов
         layout = QVBoxLayout()
@@ -80,12 +50,7 @@ class SearchDevices(QDialog):
 
         self.setLayout(layout)
         self.setWindowTitle('Устройства в локальной сети')
-        result = subprocess.run(['bash', 'src/SCAN.sh'], stdout=subprocess.PIPE)
-
-        # Вывод результата работы скрипта
-        output = result.stdout.decode()
-
-        # Разбивка результата на строки
-        lines = output.splitlines()
-        for line in lines:
-            self.list_widget.addItem(line)
+        try:
+            self.list_widget.addItems(search_zone_ips())
+        except (ValueError, OSError) as error:
+            layout.insertWidget(0, QLabel(str(error)))
