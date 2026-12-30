@@ -1,5 +1,7 @@
 import logging
 import os
+from pathlib import Path
+
 logger = logging.getLogger(__name__)
 current_dir = os.getcwd()
 sep = os.sep
@@ -12,6 +14,7 @@ scenario=f'res{sep}json{sep}scenario.json'
 shedule_data_scenaries= f'res{sep}json{sep}shedule_data_scenaries{sep}'
 settings = f'res{sep}json{sep}settings.json'
 tcp_timeout = f'INI{sep}tcp_timeout.txt'
+tcp_port = f'INI{sep}tcp_port.txt'
 crc_try = f'INI{sep}crc_try.txt'
 vol = f'INI{sep}vol.txt'
 grid = f'INI{sep}grid.txt'
@@ -21,3 +24,23 @@ DIAG_TONE_FREQ = 1000  # частота диагностического тон�
 
 logger.info(f'init paths :\n{mp3_files}\n{img_files}\n{data_scenaries_json}\n{zones_json}\n{ogg_files}\n')
 logger.info(f'current_dir - {current_dir}')
+
+
+class TcpPortError(ValueError):
+    """Нельзя определить порт Orange из локальной настройки."""
+
+
+def get_tcp_port() -> int:
+    """Читаем перед подключением, чтобы изменения действовали без перезапуска."""
+    try:
+        value = Path(tcp_port).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return 1234
+    except (OSError, UnicodeError) as error:
+        raise TcpPortError(f"Не удалось прочитать {tcp_port}. Проверьте доступ и кодировку UTF-8.") from error
+
+    if value.isascii() and value.isdecimal() and len(value) <= 5:
+        port = int(value)
+        if 1 <= port <= 65535:
+            return port
+    raise TcpPortError(f"В {tcp_port} укажите одно целое число от 1 до 65535.")
