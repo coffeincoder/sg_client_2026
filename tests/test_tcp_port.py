@@ -5,9 +5,10 @@ import subprocess
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import chdir
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -15,7 +16,9 @@ from PyQt5.QtTest import QSignalSpy
 from PyQt5.QtWidgets import QApplication, QProgressBar, QPushButton, QStatusBar
 
 import paths
+from src.data.ZoneModel import Orange
 from src.network.OrangeWorkerTCP import OrangeWorkerTCP, create_socket
+from src.viewmodel.playback_viewmodel import PlaybackViewModel
 from src.viewmodel.zones_viewmodel import ZonesViewModel
 
 
@@ -148,6 +151,20 @@ class TestDiscoveryPort(PortConfigCase):
         self.assertEqual([zone.ip for zone in self.zones], ["127.0.0.1"])
         self.assertEqual(self.view.progressBar.maximum(), 100)
 
+    def test_previous_client_can_call_new_script_without_arguments(self):
+        result = subprocess.run(["bash", "src/SCAN.sh"], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.port_log.read_text().strip(), "1234")
+
+    def test_old_script_cannot_silently_ignore_custom_port(self):
+        self.config.write_text("4321", encoding="utf-8")
+        with chdir(self.config.parent):
+            Path("src").mkdir()
+            Path("src/SCAN.sh").write_text("echo 127.0.0.1", encoding="utf-8")
+            self.button.click()
+        self.assertEqual(self.zones, [])
+        self.assertIn("SCAN.sh", self.view.statusbar.currentMessage())
+
     def test_invalid_value_reports_problem_without_search(self):
         self.config.write_text("0", encoding="utf-8")
         with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, b"")) as run:
@@ -186,3 +203,42 @@ class TestDiscoveryPort(PortConfigCase):
             dialog.add()
             self.assertEqual(editor.call_args.args[1], "127.0.0.1")
         self.assertFalse(self.zones)
+
+
+class TestPlaybackPort(PortConfigCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        super().setUp()
+        self.config.write_text("70000", encoding="utf-8")
+        self.view = SimpleNamespace(
+            ZONE_LIST=[Orange(ip=ip, isChecked=True) for ip in ("127.0.0.1", "127.0.0.2")],
+            statusbar=QStatusBar(), progress_indicator=Mock(), mic_usage_indicator=Mock(),
+            progress_update=Mock(), update_online_status=Mock(), success_IPs=[],
+            realtime_play_threads=[], stop_realtime_threads=[], play_threads=[], stop_threads=[],
+        )
+        self.vm = PlaybackViewModel(self.view)
+        self.messages = QSignalSpy(self.view.statusbar.messageChanged)
+        self.enterContext(patch.object(OrangeWorkerTCP, "start"))
+
+    def test_bad_port_is_visible_for_esp_only_scenario(self):
+        item = SimpleNamespace(zone=self.view.ZONE_LIST[0], file=None, file_esp_filename="esp.mp3")
+        self.view.load_scenarios = lambda: {"Тест": SimpleNamespace(ScenarioItems=[item])}
+        self.vm.commit_orange_command_scenario("Тест", "play", self.view.play_threads)
+        self.assertIn("tcp_port.txt", self.view.statusbar.currentMessage())
+        self.assertEqual(self.view.play_threads, [])
+
+    def test_multiple_zones_report_one_error_before_start(self):
+        self.vm.commit_orange_command("status", self.view.play_threads)
+        self.assertEqual(len(self.messages), 1)
+        self.assertIn("tcp_port.txt", self.messages[0][0])
+        self.assertEqual(self.view.play_threads, [])
+
+    def test_each_action_reads_one_port_for_both_zones(self):
+        for port in (4321, 4322):
+            self.config.write_text(str(port), encoding="utf-8")
+            with patch("builtins.print"):
+                self.vm.commit_orange_command("status", self.view.play_threads)
+            self.assertEqual([worker.port for worker in self.view.play_threads], [port, port])

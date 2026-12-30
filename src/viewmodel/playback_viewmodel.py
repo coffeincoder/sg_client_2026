@@ -91,6 +91,15 @@ class PlaybackViewModel(QObject):
             self.view.progress_indicator.indicate()
             self.orange_stop()
 
+    def _command_port(self):
+        """Один порт и одно сообщение об ошибке на все зоны команды."""
+        try:
+            return paths.get_tcp_port()
+        except paths.TcpPortError as error:
+            self.view.progress_indicator.stopIndicate()
+            self.view.statusbar.showMessage(str(error), 10000)
+            return None
+
     def commit_orange_command(
             self,
 
@@ -109,6 +118,9 @@ class PlaybackViewModel(QObject):
             mode='file',
             freq=None
     ):
+        port = self._command_port()
+        if port is None:
+            return
         if is_rtp:
             logger.info("__RTP")
         else:
@@ -132,6 +144,7 @@ class PlaybackViewModel(QObject):
 
                 t = OrangeWorkerTCP(
                     command=command,
+                    port=port,
                     ip=str(zone.ip),
                     text=text,
                     loop=loop,
@@ -181,6 +194,9 @@ class PlaybackViewModel(QObject):
             is_rtp=False,
             mode='scenario'
     ):
+        port = self._command_port()
+        if port is None:
+            return
         if is_rtp:
             logger.info("__RTP")
         else:
@@ -208,6 +224,7 @@ class PlaybackViewModel(QObject):
                 if should_send_orange(item.file):
                     t = OrangeWorkerTCP(
                         command=command,
+                        port=port,
                         ip=str(item.zone.ip),
                         text=text,
                         loop=loop,
@@ -229,6 +246,7 @@ class PlaybackViewModel(QObject):
                 if should_send_esp(esp_filename):
                     esp_worker = OrangeWorkerTCP(
                         command='play_esp',
+                        port=port,
                         ip=str(item.zone.ip),
                         text=text,
                         loop=loop,

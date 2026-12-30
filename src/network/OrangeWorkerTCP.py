@@ -70,9 +70,11 @@ class OrangeWorkerTCP(QThread):
     final_signal = pyqtSignal(bool)
     online_check = pyqtSignal(bool, str)
 
-    def __init__(self, command, ip, text, file_path=None, loop=None, vol=None, overload_value=None, play_variant=None, mode='file', freq=None):
+    def __init__(self, command, ip, text, file_path=None, loop=None, vol=None, overload_value=None,
+                 play_variant=None, mode='file', freq=None, *, port=None):
         QThread.__init__(self)
         self.command = command
+        self.port = port
         self.ip = ip
         self.file_path = file_path
         self.loop = loop
@@ -422,7 +424,7 @@ class OrangeWorkerTCP(QThread):
     def run(self):
         try:
             logger.info(f"\n____OrangeWorkerTCP run: {self.ip} '{self.command}'")
-            self.work(self.ip, paths.get_tcp_port())
+            self.work(self.ip, paths.get_tcp_port() if self.port is None else self.port)
         except paths.TcpPortError as error:
             self.emit_status(str(error), self.ip)
         except socket.error as e:

@@ -15,6 +15,7 @@ shedule_data_scenaries= f'res{sep}json{sep}shedule_data_scenaries{sep}'
 settings = f'res{sep}json{sep}settings.json'
 tcp_timeout = f'INI{sep}tcp_timeout.txt'
 tcp_port = f'INI{sep}tcp_port.txt'
+DEFAULT_TCP_PORT = 1234
 crc_try = f'INI{sep}crc_try.txt'
 vol = f'INI{sep}vol.txt'
 grid = f'INI{sep}grid.txt'
@@ -35,7 +36,7 @@ def get_tcp_port() -> int:
     try:
         value = Path(tcp_port).read_text(encoding="utf-8").strip()
     except FileNotFoundError:
-        return 1234
+        return DEFAULT_TCP_PORT
     except (OSError, UnicodeError) as error:
         raise TcpPortError(f"Не удалось прочитать {tcp_port}. Проверьте доступ и кодировку UTF-8.") from error
 
