@@ -26,11 +26,7 @@ def get_mp3_duration(file_path):
 
 
 def create_socket(ip, port, timeout):
-    client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    client_socket.settimeout(timeout)
-    server_address = (ip, port)
-    client_socket.connect(server_address)
-    return client_socket
+    return socket.create_connection((ip, port), timeout=timeout)
 
 
 def send_command(client_socket, command, ip=None):
@@ -426,7 +422,9 @@ class OrangeWorkerTCP(QThread):
     def run(self):
         try:
             logger.info(f"\n____OrangeWorkerTCP run: {self.ip} '{self.command}'")
-            self.work(self.ip, 1234)
+            self.work(self.ip, paths.get_tcp_port())
+        except paths.TcpPortError as error:
+            self.emit_status(str(error), self.ip)
         except socket.error as e:
             logging.error(f"____OrangeWorkerTCP socket.error: {e}")
             self.emit_status(f"Не достучались до зоны, проверьте сеть! {self.command}", self.ip)

@@ -39,12 +39,12 @@ def test_invalid_port(self):
 
 ## Task 2 — Подключить команды и отправку сценариев
 
-- [ ] В `tests/test_tcp_port.py` отправить команду проверки статуса на временный порт и проверить `self.assertEqual(command, {"command": "hello"})`. Для неверной настройки проверить сообщение и отсутствие соединения.
-- [ ] В `tests/test_scenario_sender.py` запустить `ScenarioUploadWorker` без явного порта с временным файлом настройки. Проверить `self.assertEqual(list(stored), [[self.host]])` и отдельно ошибку в сигнале `failed`.
-- [ ] Запустить `.venv/bin/python -m unittest tests.test_tcp_port tests.test_scenario_sender -v`. Убедиться, что прежний фиксированный порт мешает проверкам. Подключения ограничить локальным компьютером.
-- [ ] В `src/network/OrangeWorkerTCP.py` передавать в `work` результат `paths.get_tcp_port()`. Ошибки настройки передавать через сигнал состояния.
-- [ ] В `src/network/ScenarioUploadWorker.py` и `src/network/scenario_sender.py` использовать `port=None`. Если порт не задан, читать его в `send_scenario`.
-- [ ] Повторить тесты до `OK` и сохранить изменения коммитом.
+- [x] В `tests/test_tcp_port.py` отправить команду проверки статуса на временный порт и проверить `self.assertEqual(command, {"command": "hello"})`. Для неверной настройки проверить сообщение и отсутствие соединения.
+- [x] В `tests/test_scenario_sender.py` запустить `ScenarioUploadWorker` без явного порта с временным файлом настройки. Проверить `self.assertEqual(list(stored), [[self.host]])` и отдельно ошибку в сигнале `failed`.
+- [x] Запустить `.venv/bin/python -m unittest tests.test_tcp_port tests.test_scenario_sender -v`. Убедиться, что прежний фиксированный порт мешает проверкам. Подключения ограничить локальным компьютером.
+- [x] В `src/network/OrangeWorkerTCP.py` передавать в `work` результат `paths.get_tcp_port()`. Ошибки настройки передавать через сигнал состояния.
+- [x] В `src/network/ScenarioUploadWorker.py` и `src/network/scenario_sender.py` использовать `port=None`. Если порт не задан, читать его в `send_scenario`.
+- [x] Повторить тесты до `OK` и сохранить изменения коммитом.
 
 ## Task 3 — Подключить автопоиск
 

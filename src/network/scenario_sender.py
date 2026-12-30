@@ -4,8 +4,9 @@ import hashlib
 import json
 import socket
 from io import BytesIO
-from typing import BinaryIO
+from typing import BinaryIO, Optional
 
+import paths
 from src.operations_with_scenarios.scenario_transfer import ScenarioTransfer
 
 BLOCK_SIZE = 64 * 1024
@@ -39,8 +40,10 @@ def _send_file(sock: socket.socket, name: str, source: BinaryIO):
         remaining -= len(block)
 
 
-def send_scenario(ip: str, transfer: ScenarioTransfer, *, timeout: float, port: int = 1234):
+def send_scenario(ip: str, transfer: ScenarioTransfer, *, timeout: float, port: Optional[int] = None):
     """Дождаться подтверждения записи. Вызывать вне потока интерфейса."""
+    if port is None:
+        port = paths.get_tcp_port()
     command = {"command": "load_scenario", "version": 1, "audio_count": len(transfer.audio_files)}
     with socket.create_connection((ip, port), timeout=timeout) as sock, sock.makefile("rb") as replies:
         _send_json(sock, command)

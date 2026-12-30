@@ -39,6 +39,8 @@ class TestScenarioSender(unittest.TestCase):
         timeout_file = folder / "timeout.txt"
         timeout_file.write_text("2", encoding="utf-8")
         self.enterContext(patch.object(paths, "tcp_timeout", str(timeout_file)))
+        self.port_file = folder / "tcp_port.txt"
+        self.enterContext(patch.object(paths, "tcp_port", str(self.port_file)))
 
     def receive(self, final_reply=b"stored\n"):
         with self.listener.accept()[0] as conn, conn.makefile("rb") as stream:
@@ -102,7 +104,8 @@ class TestScenarioSender(unittest.TestCase):
             send_scenario(self.host, self.transfer, port=self.port, timeout=0.1)
 
     def test_worker_reports_confirmation_for_the_original_selection(self):
-        worker = ScenarioUploadWorker(self.zone, self.lines, port=self.port)
+        self.port_file.write_text(str(self.port), encoding="utf-8")
+        worker = ScenarioUploadWorker(self.zone, self.lines)
         self.lines["5"]["filename"] = "changed.mp3"
         stored = QSignalSpy(worker.stored)
         failed = QSignalSpy(worker.failed)
@@ -112,6 +115,22 @@ class TestScenarioSender(unittest.TestCase):
         self.assertEqual(list(failed), [])
         self.assertEqual(list(stored), [[self.host]])
         self.assertEqual(receiver.result(timeout=4)[1], ("pause.mp3", self.pause))
+
+    def test_invalid_config_fails_before_upload(self):
+        self.port_file.write_text("wrong", encoding="utf-8")
+        worker = ScenarioUploadWorker(self.zone, self.lines)
+        failed = QSignalSpy(worker.failed)
+        with patch("socket.create_connection") as connect:
+            worker.run()
+            connect.assert_not_called()
+        self.assertEqual(len(failed), 1)
+        self.assertIn("tcp_port.txt", failed[0][1])
+
+    def test_explicit_port_overrides_invalid_config(self):
+        self.port_file.write_text("wrong", encoding="utf-8")
+        receiver = self.pool.submit(self.receive)
+        send_scenario(self.host, self.transfer, port=self.port, timeout=2)
+        self.assertEqual(receiver.result(timeout=4)[0], ("Вход.mp3", self.start))
 
     def test_worker_reports_rejection_only_as_failure(self):
         worker = ScenarioUploadWorker(self.zone, self.lines, port=self.port)

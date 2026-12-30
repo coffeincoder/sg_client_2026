@@ -16,7 +16,7 @@ class ScenarioUploadWorker(QThread):
     failed = pyqtSignal(str, str)
     skipped = pyqtSignal(str)
 
-    def __init__(self, zone: Orange, line_files: dict, *, port=1234):
+    def __init__(self, zone: Orange, line_files: dict, *, port=None):
         super().__init__()
         # Пока идёт передача, оператор может переключить сценарий или изменить зону.
         self.zone = deepcopy(zone)
